@@ -6,12 +6,15 @@
 //
 
 import SwiftUI
+import SwiftData
 
 @main
-struct nookApp: App {
+struct NookApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
         }
+        // SwiftData model container will be attached in the next milestone
+        // once the Connection and Moment models are defined.
     }
 }
