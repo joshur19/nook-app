@@ -4,6 +4,8 @@ import SwiftData
 struct ConnectionDetailView: View {
     @Bindable var connection: Connection
 
+    @State private var isPresentingNewMoment = false
+
     var body: some View {
         ZStack {
             Color.nookCream
@@ -21,6 +23,19 @@ struct ConnectionDetailView: View {
         }
         .navigationTitle(connection.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    isPresentingNewMoment = true
+                } label: {
+                    Label("New Moment", systemImage: "plus.bubble.fill")
+                }
+                .accessibilityLabel("Log a new moment")
+            }
+        }
+        .sheet(isPresented: $isPresentingNewMoment) {
+            MomentComposerView(connection: connection)
+        }
     }
 }
 

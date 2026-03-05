@@ -3,11 +3,6 @@ import SwiftUI
 struct VaultView: View {
     @Bindable var connection: Connection
 
-    private var birthdayText: String {
-        guard let birthday = connection.birthday else { return "Add a birthday" }
-        return birthday.formatted(date: .abbreviated, time: .omitted)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
@@ -26,57 +21,56 @@ struct VaultView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 12) {
-                Button {
-                    if connection.birthday == nil {
-                        connection.birthday = Date()
-                    }
-                } label: {
+                infoRow(label: "Birthday") {
                     HStack {
-                        Text("Birthday")
-                            .foregroundStyle(.secondary)
                         Spacer()
-                        Text(birthdayText)
-                            .foregroundStyle(.primary)
+                        DatePicker(
+                            "",
+                            selection: Binding(
+                                get: { connection.birthday ?? Date() },
+                                set: { connection.birthday = $0 }
+                            ),
+                            displayedComponents: .date
+                        )
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
                     }
                 }
 
-                if connection.birthday != nil {
-                    DatePicker(
-                        "",
-                        selection: Binding(
-                            get: { connection.birthday ?? Date() },
-                            set: { connection.birthday = $0 }
-                        ),
-                        displayedComponents: .date
+                infoRow(label: "Partner") {
+                    TextField(
+                        "Add partner",
+                        text: Binding(
+                            get: { connection.partnerName ?? "" },
+                            set: { connection.partnerName = $0.isEmpty ? nil : $0 }
+                        )
                     )
-                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
                 }
 
-                TextField(
-                    "Partner's name",
-                    text: Binding(
-                        get: { connection.partnerName ?? "" },
-                        set: { connection.partnerName = $0.isEmpty ? nil : $0 }
+                infoRow(label: "Favorite things") {
+                    TextField(
+                        "What lights them up?",
+                        text: Binding(
+                            get: { connection.favoriteThings ?? "" },
+                            set: { connection.favoriteThings = $0.isEmpty ? nil : $0 }
+                        ),
+                        axis: .vertical
                     )
-                )
+                    .multilineTextAlignment(.trailing)
+                }
 
-                TextField(
-                    "Favorite things",
-                    text: Binding(
-                        get: { connection.favoriteThings ?? "" },
-                        set: { connection.favoriteThings = $0.isEmpty ? nil : $0 }
-                    ),
-                    axis: .vertical
-                )
-
-                TextField(
-                    "How you met",
-                    text: Binding(
-                        get: { connection.howWeMet ?? "" },
-                        set: { connection.howWeMet = $0.isEmpty ? nil : $0 }
-                    ),
-                    axis: .vertical
-                )
+                infoRow(label: "How you met") {
+                    TextField(
+                        "The story of how you met",
+                        text: Binding(
+                            get: { connection.howWeMet ?? "" },
+                            set: { connection.howWeMet = $0.isEmpty ? nil : $0 }
+                        ),
+                        axis: .vertical
+                    )
+                    .multilineTextAlignment(.trailing)
+                }
             }
             .font(.subheadline)
         }
@@ -85,6 +79,21 @@ struct VaultView: View {
             RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius)
                 .fill(.thinMaterial)
         )
+    }
+
+    private func infoRow<Content: View>(
+        label: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(label)
+                .foregroundStyle(.secondary)
+
+            Spacer(minLength: 16)
+
+            content()
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
     }
 }
 

@@ -42,6 +42,27 @@ private struct MomentCard: View {
                 .font(.body)
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.leading)
+
+            if let topic = moment.followUpTopic, !topic.isEmpty {
+                Divider()
+                    .padding(.vertical, 4)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Follow-up to remember")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Text(topic)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.nookForestGreen)
+
+                    if let date = moment.followUpDate {
+                        Text(date, style: .date)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
         .padding(16)
         .background(
