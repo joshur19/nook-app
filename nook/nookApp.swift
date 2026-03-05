@@ -14,7 +14,6 @@ struct NookApp: App {
         WindowGroup {
             ContentView()
         }
-        // SwiftData model container will be attached in the next milestone
-        // once the Connection and Moment models are defined.
+        .modelContainer(for: [Connection.self, Moment.self])
     }
 }
