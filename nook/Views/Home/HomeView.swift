@@ -78,7 +78,11 @@ struct HomeView: View {
             ForEach(groupedConnections, id: \.circle.id) { group in
                 Section {
                     ForEach(group.items) { connection in
-                        ConnectionRow(connection: connection)
+                        NavigationLink {
+                            ConnectionDetailView(connection: connection)
+                        } label: {
+                            ConnectionRow(connection: connection)
+                        }
                     }
                 } header: {
                     HStack {
