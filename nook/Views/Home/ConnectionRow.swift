@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConnectionRow: View {
     let connection: Connection
+    @Environment(CircleSettings.self) private var circleSettings
 
     private var subtitle: String {
         if let birthday = connection.birthday {
@@ -28,12 +29,12 @@ struct ConnectionRow: View {
 
             Spacer()
 
-            Text(connection.circle.displayName)
+            Text(circleSettings.label(for: connection.circle))
                 .font(.caption)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.nookTerracotta.opacity(0.1))
-                .foregroundStyle(Color.nookTerracotta)
+                .background(circleSettings.color(for: connection.circle).opacity(0.12))
+                .foregroundStyle(circleSettings.color(for: connection.circle))
                 .clipShape(Capsule())
         }
         .padding(.vertical, 4)
@@ -51,5 +52,6 @@ struct ConnectionRow: View {
             howWeMet: "College roommate"
         )
     )
+    .environment(CircleSettings())
 }
 

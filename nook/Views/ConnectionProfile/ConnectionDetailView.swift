@@ -50,5 +50,6 @@ struct ConnectionDetailView: View {
         ConnectionDetailView(connection: connection)
     }
     .modelContainer(container)
+    .environment(CircleSettings())
 }
 

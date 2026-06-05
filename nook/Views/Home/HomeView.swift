@@ -3,6 +3,7 @@ import SwiftData
 
 struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(CircleSettings.self) private var circleSettings
     @Query(sort: \Connection.name, order: .forward)
     private var connections: [Connection]
 
@@ -28,17 +29,6 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Nook")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isPresentingNewConnection = true
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .foregroundStyle(Color.nookForestGreen)
-                    }
-                    .accessibilityLabel("Add connection")
-                }
-            }
             .sheet(isPresented: $isPresentingNewConnection) {
                 NewConnectionSheet()
             }
@@ -86,7 +76,7 @@ struct HomeView: View {
                     }
                 } header: {
                     HStack {
-                        Text(group.circle.displayName)
+                        Text(circleSettings.label(for: group.circle))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Color.nookForestGreen)
                         Spacer()
@@ -105,5 +95,6 @@ struct HomeView: View {
 #Preview {
     HomeView()
         .modelContainer(SampleData.previewContainer())
+        .environment(CircleSettings())
 }
 

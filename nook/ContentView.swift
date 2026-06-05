@@ -1,20 +1,114 @@
-//
-//  ContentView.swift
-//  nook
-//
-//  Created by Joshua Rück on 05.03.26.
-//
-
 import SwiftUI
 import SwiftData
 
+enum AppTab {
+    case home, settings
+}
+
 struct ContentView: View {
+    @State private var selectedTab: AppTab = .home
+    @State private var isAddingConnection = false
+
     var body: some View {
-        HomeView()
+        ZStack(alignment: .bottom) {
+            // Global base — shows through any transparent system container backgrounds
+            Color.nookCream.ignoresSafeArea()
+
+            // Both views stay alive so HomeView's navigation stack is preserved on tab switch
+            ZStack {
+                HomeView()
+                    .opacity(selectedTab == .home ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .home)
+
+                SettingsView()
+                    .opacity(selectedTab == .settings ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .settings)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Color.clear.frame(height: 88)
+            }
+
+            FloatingTabBar(selectedTab: $selectedTab, onAddTapped: {
+                isAddingConnection = true
+            })
+        }
+        .sheet(isPresented: $isAddingConnection) {
+            NewConnectionSheet()
+        }
+    }
+}
+
+// MARK: - Floating Tab Bar
+
+private struct FloatingTabBar: View {
+    @Binding var selectedTab: AppTab
+    let onAddTapped: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            tabButton(icon: "house", filledIcon: "house.fill", label: "Connections", isSelected: selectedTab == .home) {
+                selectedTab = .home
+            }
+
+            Button(action: onAddTapped) {
+                VStack(spacing: 3) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 22))
+                    Text("Add")
+                        .font(.caption2)
+                }
+                .foregroundStyle(Color.nookForestGreen)
+                .frame(maxWidth: .infinity)
+            }
+
+            tabButton(icon: "gearshape", filledIcon: "gearshape.fill", label: "Settings", isSelected: selectedTab == .settings) {
+                selectedTab = .settings
+            }
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 8)
+        .modifier(GlassBarBackground())
+        .padding(.horizontal, 44)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private func tabButton(
+        icon: String,
+        filledIcon: String,
+        label: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: isSelected ? filledIcon : icon)
+                    .font(.title3)
+                Text(label)
+                    .font(.caption2)
+            }
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+// Liquid Glass on iOS 26+, thinMaterial capsule on earlier versions
+private struct GlassBarBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+                .glassEffect(.regular, in: Capsule())
+        } else {
+            content
+                .background(.thinMaterial, in: Capsule())
+                .shadow(color: .black.opacity(0.08), radius: 20, y: 6)
+        }
     }
 }
 
 #Preview {
     ContentView()
         .modelContainer(SampleData.previewContainer())
+        .environment(CircleSettings())
 }

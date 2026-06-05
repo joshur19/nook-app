@@ -4,6 +4,7 @@ import SwiftData
 struct NewConnectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(CircleSettings.self) private var circleSettings
 
     @State private var name: String = ""
     @State private var circle: Circle = .frequent
@@ -21,7 +22,7 @@ struct NewConnectionSheet: View {
 
                     Picker("Circle", selection: $circle) {
                         ForEach(Circle.allCases) { circle in
-                            Text(circle.displayName).tag(circle)
+                            Text(circleSettings.label(for: circle)).tag(circle)
                         }
                     }
 
@@ -79,5 +80,6 @@ struct NewConnectionSheet: View {
 #Preview {
     NewConnectionSheet()
         .modelContainer(SampleData.previewContainer())
+        .environment(CircleSettings())
 }
 

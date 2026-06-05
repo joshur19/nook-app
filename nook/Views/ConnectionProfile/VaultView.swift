@@ -2,6 +2,9 @@ import SwiftUI
 
 struct VaultView: View {
     @Bindable var connection: Connection
+    @Environment(CircleSettings.self) private var circleSettings
+
+    @State private var isEditingBirthday = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -12,7 +15,7 @@ struct VaultView: View {
 
                 Picker("Circle", selection: $connection.circle) {
                     ForEach(Circle.allCases) { circle in
-                        Text(circle.displayName).tag(circle)
+                        Text(circleSettings.label(for: circle)).tag(circle)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -22,19 +25,53 @@ struct VaultView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 infoRow(label: "Birthday") {
-                    HStack {
-                        Spacer()
+                    Button {
+                        isEditingBirthday = true
+                    } label: {
+                        if let birthday = connection.birthday {
+                            Text(birthday.formatted(date: .abbreviated, time: .omitted))
+                                .foregroundStyle(.primary)
+                        } else {
+                            Text("Add birthday")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .sheet(isPresented: $isEditingBirthday) {
+                    NavigationStack {
                         DatePicker(
-                            "",
+                            "Birthday",
                             selection: Binding(
                                 get: { connection.birthday ?? Date() },
                                 set: { connection.birthday = $0 }
                             ),
                             displayedComponents: .date
                         )
-                        .labelsHidden()
-                        .datePickerStyle(.compact)
+                        .datePickerStyle(.graphical)
+                        .tint(Color.nookForestGreen)
+                        .padding(.horizontal)
+                        .navigationTitle("Birthday")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Clear") {
+                                    connection.birthday = nil
+                                    isEditingBirthday = false
+                                }
+                                .foregroundStyle(Color.nookTerracotta)
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") {
+                                    if connection.birthday == nil {
+                                        connection.birthday = Date()
+                                    }
+                                    isEditingBirthday = false
+                                }
+                            }
+                        }
                     }
+                    .presentationDetents([.medium])
                 }
 
                 infoRow(label: "Partner") {
@@ -108,5 +145,6 @@ struct VaultView: View {
             howWeMet: "College roommate"
         )
     )
+    .environment(CircleSettings())
 }
 
