@@ -87,8 +87,11 @@ struct HomeView: View {
                 } header: {
                     HStack {
                         Text(group.circle.displayName)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.nookForestGreen)
                         Spacer()
                         Text("\(group.items.count)")
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }

@@ -28,5 +28,13 @@ extension Font {
     static func nookConnectionTitle(size: CGFloat = 34) -> Font {
         .system(size: size, weight: .semibold, design: .serif)
     }
+
+    static func nookHeadline(size: CGFloat = 17) -> Font {
+        .system(size: size, weight: .semibold, design: .serif)
+    }
+
+    static func nookLabel(size: CGFloat = 13) -> Font {
+        .system(size: size, weight: .medium, design: .serif)
+    }
 }
 

@@ -10,7 +10,7 @@ struct TimelineView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Timeline")
-                .font(.headline)
+                .font(.nookHeadline())
                 .foregroundStyle(Color.nookForestGreen)
 
             if sortedMoments.isEmpty {

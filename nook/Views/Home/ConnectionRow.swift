@@ -18,7 +18,7 @@ struct ConnectionRow: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(connection.name)
-                    .font(.headline)
+                    .font(.nookHeadline())
                     .foregroundStyle(.primary)
 
                 Text(subtitle)
