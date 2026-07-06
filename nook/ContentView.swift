@@ -5,9 +5,18 @@ enum AppTab {
     case home, settings
 }
 
+private enum AddSheet: String, Identifiable {
+    case newConnection
+    case newMoment
+
+    var id: String { rawValue }
+}
+
 struct ContentView: View {
     @State private var selectedTab: AppTab = .home
-    @State private var isAddingConnection = false
+    @State private var activeAddSheet: AddSheet?
+
+    @Query private var connections: [Connection]
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -28,12 +37,19 @@ struct ContentView: View {
                 Color.clear.frame(height: 88)
             }
 
-            FloatingTabBar(selectedTab: $selectedTab, onAddTapped: {
-                isAddingConnection = true
-            })
+            FloatingTabBar(
+                selectedTab: $selectedTab,
+                canAddMoment: !connections.isEmpty,
+                onAdd: { activeAddSheet = $0 }
+            )
         }
-        .sheet(isPresented: $isAddingConnection) {
-            NewConnectionSheet()
+        .sheet(item: $activeAddSheet) { sheet in
+            switch sheet {
+            case .newConnection:
+                NewConnectionSheet()
+            case .newMoment:
+                MomentComposerView(connection: nil)
+            }
         }
     }
 }
@@ -42,7 +58,8 @@ struct ContentView: View {
 
 private struct FloatingTabBar: View {
     @Binding var selectedTab: AppTab
-    let onAddTapped: () -> Void
+    let canAddMoment: Bool
+    let onAdd: (AddSheet) -> Void
 
     var body: some View {
         HStack(spacing: 0) {
@@ -50,7 +67,20 @@ private struct FloatingTabBar: View {
                 selectedTab = .home
             }
 
-            Button(action: onAddTapped) {
+            Menu {
+                Button {
+                    onAdd(.newMoment)
+                } label: {
+                    Label("New Moment", systemImage: "plus.bubble")
+                }
+                .disabled(!canAddMoment)
+
+                Button {
+                    onAdd(.newConnection)
+                } label: {
+                    Label("New Connection", systemImage: "person.badge.plus")
+                }
+            } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "plus.circle.fill")
                         .font(.system(size: 22))

@@ -8,7 +8,6 @@ final class Moment {
     var followUpTopic: String?
     var followUpDate: Date?
 
-    @Relationship(inverse: \Connection.moments)
     var connection: Connection?
 
     init(

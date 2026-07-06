@@ -1,7 +1,14 @@
 import SwiftUI
+import SwiftData
 
 struct TimelineView: View {
     let connection: Connection
+
+    @Environment(\.modelContext) private var modelContext
+
+    @State private var momentToEdit: Moment?
+    @State private var momentToDelete: Moment?
+    @State private var isConfirmingDelete = false
 
     private var sortedMoments: [Moment] {
         connection.moments.sorted { $0.date > $1.date }
@@ -21,11 +28,50 @@ struct TimelineView: View {
                 VStack(spacing: 12) {
                     ForEach(sortedMoments) { moment in
                         MomentCard(moment: moment)
+                            .contentShape(RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius))
+                            .onTapGesture {
+                                momentToEdit = moment
+                            }
+                            .contextMenu {
+                                Button {
+                                    momentToEdit = moment
+                                } label: {
+                                    Label("Edit", systemImage: "pencil")
+                                }
+
+                                Button(role: .destructive) {
+                                    momentToDelete = moment
+                                    isConfirmingDelete = true
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(item: $momentToEdit) { moment in
+            MomentComposerView(moment: moment)
+        }
+        .alert(
+            "Delete this moment?",
+            isPresented: $isConfirmingDelete,
+            presenting: momentToDelete
+        ) { moment in
+            Button("Delete", role: .destructive) {
+                delete(moment)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This can’t be undone.")
+        }
+    }
+
+    private func delete(_ moment: Moment) {
+        modelContext.delete(moment)
+        modelContext.saveLoggingErrors()
+        momentToDelete = nil
     }
 }
 
@@ -43,7 +89,8 @@ private struct MomentCard: View {
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.leading)
 
-            if let topic = moment.followUpTopic, !topic.isEmpty {
+            // Legacy-safe: older records may carry a topic or a date alone.
+            if moment.followUpTopic != nil || moment.followUpDate != nil {
                 Divider()
                     .padding(.vertical, 4)
 
@@ -52,9 +99,11 @@ private struct MomentCard: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    Text(topic)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.nookForestGreen)
+                    if let topic = moment.followUpTopic, !topic.isEmpty {
+                        Text(topic)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.nookForestGreen)
+                    }
 
                     if let date = moment.followUpDate {
                         Text(date, style: .date)
@@ -64,6 +113,7 @@ private struct MomentCard: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius)
@@ -91,5 +141,5 @@ private struct MomentCard: View {
     connection.moments = [moment1, moment2]
 
     return TimelineView(connection: connection)
+        .modelContainer(SampleData.previewContainer())
 }
-

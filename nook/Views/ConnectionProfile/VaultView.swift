@@ -5,13 +5,34 @@ struct VaultView: View {
     @Environment(CircleSettings.self) private var circleSettings
 
     @State private var isEditingBirthday = false
+    @State private var nameDraft: String
+    @FocusState private var isNameFocused: Bool
+
+    init(connection: Connection) {
+        _connection = Bindable(wrappedValue: connection)
+        _nameDraft = State(initialValue: connection.name)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("Name", text: $connection.name)
+                // Edits go through a draft so the stored name never ends up empty;
+                // blanking the field and leaving it restores the previous name.
+                TextField("Name", text: $nameDraft)
                     .font(.nookConnectionTitle())
                     .foregroundStyle(Color.nookForestGreen)
+                    .focused($isNameFocused)
+                    .onChange(of: nameDraft) { _, newValue in
+                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            connection.name = trimmed
+                        }
+                    }
+                    .onChange(of: isNameFocused) { _, focused in
+                        if !focused, nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            nameDraft = connection.name
+                        }
+                    }
 
                 Picker("Circle", selection: $connection.circle) {
                     ForEach(Circle.allCases) { circle in

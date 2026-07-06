@@ -49,7 +49,16 @@ struct SettingsView: View {
 
     private func labelBinding(for circle: Circle) -> Binding<String> {
         Binding(
-            get: { settings.label(for: circle) },
+            // Reads the raw stored value (not label(for:), which falls back to the
+            // default) so clearing the field doesn't snap back while editing.
+            get: {
+                switch circle {
+                case .inner:        return settings.innerLabel
+                case .frequent:     return settings.frequentLabel
+                case .distant:      return settings.distantLabel
+                case .acquaintance: return settings.acquaintanceLabel
+                }
+            },
             set: { value in
                 switch circle {
                 case .inner:        settings.innerLabel        = value

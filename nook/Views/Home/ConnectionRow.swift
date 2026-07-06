@@ -5,12 +5,9 @@ struct ConnectionRow: View {
     @Environment(CircleSettings.self) private var circleSettings
 
     private var subtitle: String {
-        if let birthday = connection.birthday {
-            let formatted = birthday.formatted(date: .abbreviated, time: .omitted)
-            return "Birthday: \(formatted)"
-        }
-        if let howWeMet = connection.howWeMet, !howWeMet.isEmpty {
-            return howWeMet
+        if let latest = connection.latestMoment {
+            let formatted = latest.date.formatted(date: .abbreviated, time: .omitted)
+            return "Last moment · \(formatted)"
         }
         return "Tap to start their story"
     }

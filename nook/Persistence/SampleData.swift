@@ -24,14 +24,16 @@ enum SampleData {
             name: "Alex",
             circle: .inner,
             favoriteThings: "Long walks, oolong tea",
-            howWeMet: "College roommate"
+            howWeMet: "College roommate",
+            createdAt: .now.addingTimeInterval(-60 * 60 * 24 * 90)
         )
 
         let maya = Connection(
             name: "Maya",
             circle: .frequent,
             favoriteThings: "Indie films, farmer's markets",
-            howWeMet: "Met at a friend's dinner"
+            howWeMet: "Met at a friend's dinner",
+            createdAt: .now.addingTimeInterval(-60 * 60 * 24 * 45)
         )
 
         let alexMoment = Moment(

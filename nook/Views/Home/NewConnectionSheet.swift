@@ -62,17 +62,22 @@ struct NewConnectionSheet: View {
     }
 
     private func save() {
+        func trimmedOrNil(_ value: String) -> String? {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
         let connection = Connection(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             birthday: hasBirthday ? birthday : nil,
             circle: circle,
-            partnerName: partnerName.isEmpty ? nil : partnerName,
-            favoriteThings: favoriteThings.isEmpty ? nil : favoriteThings,
-            howWeMet: howWeMet.isEmpty ? nil : howWeMet
+            partnerName: trimmedOrNil(partnerName),
+            favoriteThings: trimmedOrNil(favoriteThings),
+            howWeMet: trimmedOrNil(howWeMet)
         )
 
         modelContext.insert(connection)
-        try? modelContext.save()
+        modelContext.saveLoggingErrors()
         dismiss()
     }
 }

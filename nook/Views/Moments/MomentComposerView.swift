@@ -5,13 +5,65 @@ struct MomentComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
-    let connection: Connection
+    /// Connection the moment belongs to. `nil` (and no `momentToEdit`) means the
+    /// composer was opened from Home and the user picks a connection here.
+    private let preselectedConnection: Connection?
+    /// When set, the composer edits this moment instead of creating a new one.
+    private let momentToEdit: Moment?
 
-    @State private var date: Date = .now
-    @State private var content: String = ""
-    @State private var followUpTopic: String = ""
-    @State private var hasFollowUpDate: Bool = false
-    @State private var followUpDate: Date = .now
+    @Query(sort: \Connection.name, order: .forward)
+    private var connections: [Connection]
+
+    @State private var selectedConnection: Connection?
+    @State private var date: Date
+    @State private var content: String
+    @State private var hasFollowUp: Bool
+    @State private var followUpTopic: String
+    @State private var followUpDate: Date
+
+    /// Compose a new moment. Pass `nil` to let the user pick the connection.
+    init(connection: Connection?) {
+        preselectedConnection = connection
+        momentToEdit = nil
+        _selectedConnection = State(initialValue: connection)
+        _date = State(initialValue: .now)
+        _content = State(initialValue: "")
+        _hasFollowUp = State(initialValue: false)
+        _followUpTopic = State(initialValue: "")
+        _followUpDate = State(initialValue: Self.defaultFollowUpDate)
+    }
+
+    /// Edit an existing moment.
+    init(moment: Moment) {
+        preselectedConnection = moment.connection
+        momentToEdit = moment
+        _selectedConnection = State(initialValue: moment.connection)
+        _date = State(initialValue: moment.date)
+        _content = State(initialValue: moment.content)
+        _hasFollowUp = State(initialValue: moment.followUpTopic != nil || moment.followUpDate != nil)
+        _followUpTopic = State(initialValue: moment.followUpTopic ?? "")
+        _followUpDate = State(initialValue: moment.followUpDate ?? Self.defaultFollowUpDate)
+    }
+
+    private static var defaultFollowUpDate: Date {
+        Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
+    }
+
+    private var isEditing: Bool { momentToEdit != nil }
+
+    private var trimmedContent: String {
+        content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedTopic: String {
+        followUpTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSave: Bool {
+        !trimmedContent.isEmpty
+            && selectedConnection != nil
+            && (!hasFollowUp || !trimmedTopic.isEmpty)
+    }
 
     var body: some View {
         NavigationStack {
@@ -21,14 +73,7 @@ struct MomentComposerView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("New moment with")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Text(connection.name)
-                                .font(.nookConnectionTitle(size: 28))
-                                .foregroundStyle(Color.nookForestGreen)
-                        }
+                        header
 
                         DatePicker(
                             "Date",
@@ -52,31 +97,12 @@ struct MomentComposerView: View {
                                 .textInputAutocapitalization(.sentences)
                         }
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Optional follow-up")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-
-                            TextField("Something to ask or check in on", text: $followUpTopic, axis: .vertical)
-                                .textFieldStyle(.roundedBorder)
-                                .autocorrectionDisabled(false)
-                                .textInputAutocapitalization(.sentences)
-
-                            Toggle("Add a follow-up date", isOn: $hasFollowUpDate)
-
-                            if hasFollowUpDate {
-                                DatePicker(
-                                    "Follow-up date",
-                                    selection: $followUpDate,
-                                    displayedComponents: .date
-                                )
-                            }
-                        }
+                        followUpSection
                     }
                     .padding(20)
                 }
             }
-            .navigationTitle("New Moment")
+            .navigationTitle(isEditing ? "Edit Moment" : "New Moment")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -89,38 +115,95 @@ struct MomentComposerView: View {
                     Button("Save") {
                         save()
                     }
-                    .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSave)
                 }
             }
         }
     }
 
+    @ViewBuilder
+    private var header: some View {
+        if let connection = preselectedConnection {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(isEditing ? "Moment with" : "New moment with")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(connection.name)
+                    .font(.nookConnectionTitle(size: 28))
+                    .foregroundStyle(Color.nookForestGreen)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("New moment with")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Picker("Connection", selection: $selectedConnection) {
+                    Text("Choose someone…").tag(Connection?.none)
+                    ForEach(connections) { connection in
+                        Text(connection.name).tag(Connection?.some(connection))
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(Color.nookForestGreen)
+                .font(.nookHeadline())
+            }
+        }
+    }
+
+    private var followUpSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Add a follow-up", isOn: $hasFollowUp.animation())
+
+            if hasFollowUp {
+                TextField("Something to ask or check in on", text: $followUpTopic, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(false)
+                    .textInputAutocapitalization(.sentences)
+
+                DatePicker(
+                    "Follow-up date",
+                    selection: $followUpDate,
+                    displayedComponents: .date
+                )
+            }
+        }
+    }
+
     private func save() {
-        let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedContent.isEmpty else { return }
+        guard canSave, let connection = selectedConnection else { return }
 
-        let milestoneDate: Date? = hasFollowUpDate ? followUpDate : nil
-        let topicValue: String? = followUpTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? nil
-            : followUpTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A follow-up is only stored complete: topic and date together, or neither.
+        let topic: String? = hasFollowUp ? trimmedTopic : nil
+        let followUp: Date? = hasFollowUp ? followUpDate : nil
 
-        let moment = Moment(
-            date: date,
-            content: trimmedContent,
-            followUpTopic: topicValue,
-            followUpDate: milestoneDate,
-            connection: connection
-        )
+        if let moment = momentToEdit {
+            moment.date = date
+            moment.content = trimmedContent
+            moment.followUpTopic = topic
+            moment.followUpDate = followUp
+        } else {
+            let moment = Moment(
+                date: date,
+                content: trimmedContent,
+                followUpTopic: topic,
+                followUpDate: followUp,
+                connection: connection
+            )
+            modelContext.insert(moment)
+        }
 
-        modelContext.insert(moment)
-        try? modelContext.save()
+        modelContext.saveLoggingErrors()
         dismiss()
     }
 }
 
-#Preview {
+#Preview("New moment") {
     let connection = Connection(name: "Alex", circle: .frequent)
     return MomentComposerView(connection: connection)
         .modelContainer(SampleData.previewContainer())
 }
 
+#Preview("From Home (picker)") {
+    MomentComposerView(connection: nil)
+        .modelContainer(SampleData.previewContainer())
+}

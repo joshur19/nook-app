@@ -19,13 +19,18 @@ final class CircleSettings {
 
     // MARK: - Convenience
 
+    /// Display label for a circle, falling back to the built-in name
+    /// when the custom label has been cleared out.
     func label(for circle: Circle) -> String {
+        let stored: String
         switch circle {
-        case .inner:        return innerLabel
-        case .frequent:     return frequentLabel
-        case .distant:      return distantLabel
-        case .acquaintance: return acquaintanceLabel
+        case .inner:        stored = innerLabel
+        case .frequent:     stored = frequentLabel
+        case .distant:      stored = distantLabel
+        case .acquaintance: stored = acquaintanceLabel
         }
+        let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? circle.displayName : trimmed
     }
 
     func color(for circle: Circle) -> Color {
@@ -41,16 +46,19 @@ final class CircleSettings {
 
     // MARK: - Init
 
-    init() {
-        let d = UserDefaults.standard
-        innerLabel        = d.string(forKey: Keys.innerLabel)        ?? "Inner"
-        frequentLabel     = d.string(forKey: Keys.frequentLabel)     ?? "Frequent"
-        distantLabel      = d.string(forKey: Keys.distantLabel)      ?? "Distant"
-        acquaintanceLabel = d.string(forKey: Keys.acquaintanceLabel) ?? "Acquaintance"
-        innerColorHex        = d.string(forKey: Keys.innerColorHex)        ?? "#C36B4D"
-        frequentColorHex     = d.string(forKey: Keys.frequentColorHex)     ?? "#4A7C59"
-        distantColorHex      = d.string(forKey: Keys.distantColorHex)      ?? "#6B8EA8"
-        acquaintanceColorHex = d.string(forKey: Keys.acquaintanceColorHex) ?? "#A89070"
+    /// Storage is injectable so tests can use an isolated suite.
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        innerLabel        = defaults.string(forKey: Keys.innerLabel)        ?? "Inner"
+        frequentLabel     = defaults.string(forKey: Keys.frequentLabel)     ?? "Frequent"
+        distantLabel      = defaults.string(forKey: Keys.distantLabel)      ?? "Distant"
+        acquaintanceLabel = defaults.string(forKey: Keys.acquaintanceLabel) ?? "Acquaintance"
+        innerColorHex        = defaults.string(forKey: Keys.innerColorHex)        ?? "#C36B4D"
+        frequentColorHex     = defaults.string(forKey: Keys.frequentColorHex)     ?? "#4A7C59"
+        distantColorHex      = defaults.string(forKey: Keys.distantColorHex)      ?? "#6B8EA8"
+        acquaintanceColorHex = defaults.string(forKey: Keys.acquaintanceColorHex) ?? "#A89070"
     }
 
     // MARK: - Persistence
@@ -67,6 +75,6 @@ final class CircleSettings {
     }
 
     private func persist(_ value: String, key: String) {
-        UserDefaults.standard.set(value, forKey: key)
+        defaults.set(value, forKey: key)
     }
 }

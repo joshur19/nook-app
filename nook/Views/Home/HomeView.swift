@@ -8,6 +8,8 @@ struct HomeView: View {
     private var connections: [Connection]
 
     @State private var isPresentingNewConnection = false
+    @State private var connectionToDelete: Connection?
+    @State private var isConfirmingDelete = false
 
     private var groupedConnections: [(circle: Circle, items: [Connection])] {
         Circle.allCases.compactMap { circle in
@@ -31,6 +33,18 @@ struct HomeView: View {
             .navigationTitle("Nook")
             .sheet(isPresented: $isPresentingNewConnection) {
                 NewConnectionSheet()
+            }
+            .alert(
+                "Delete connection?",
+                isPresented: $isConfirmingDelete,
+                presenting: connectionToDelete
+            ) { connection in
+                Button("Delete", role: .destructive) {
+                    delete(connection)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { connection in
+                Text("This removes \(connection.name) and all of their moments. It can’t be undone.")
             }
         }
     }
@@ -73,6 +87,17 @@ struct HomeView: View {
                         } label: {
                             ConnectionRow(connection: connection)
                         }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            // Plain button tinted red (not role: .destructive) so the row
+                            // isn't optimistically removed before the alert is confirmed.
+                            Button {
+                                connectionToDelete = connection
+                                isConfirmingDelete = true
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                            .tint(.red)
+                        }
                     }
                 } header: {
                     HStack {
@@ -89,6 +114,12 @@ struct HomeView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color.nookCream)
+    }
+
+    private func delete(_ connection: Connection) {
+        modelContext.deleteWithMoments(connection)
+        modelContext.saveLoggingErrors()
+        connectionToDelete = nil
     }
 }
 
