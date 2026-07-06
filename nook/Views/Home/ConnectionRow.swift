@@ -51,4 +51,3 @@ struct ConnectionRow: View {
     )
     .environment(CircleSettings())
 }
-

@@ -17,7 +17,24 @@ final class CircleSettings {
     var distantColorHex: String      { didSet { persist(distantColorHex,      key: Keys.distantColorHex) } }
     var acquaintanceColorHex: String { didSet { persist(acquaintanceColorHex, key: Keys.acquaintanceColorHex) } }
 
+    // MARK: - Nudge intervals (days between heartbeats; nil = manual only)
+
+    var innerIntervalDays: Int?        { didSet { persistInterval(innerIntervalDays,        key: Keys.innerInterval) } }
+    var frequentIntervalDays: Int?     { didSet { persistInterval(frequentIntervalDays,     key: Keys.frequentInterval) } }
+    var distantIntervalDays: Int?      { didSet { persistInterval(distantIntervalDays,      key: Keys.distantInterval) } }
+    var acquaintanceIntervalDays: Int? { didSet { persistInterval(acquaintanceIntervalDays, key: Keys.acquaintanceInterval) } }
+
     // MARK: - Convenience
+
+    /// The heartbeat cadence for a circle, `nil` when nudges are manual-only.
+    func heartbeatDays(for circle: Circle) -> Int? {
+        switch circle {
+        case .inner:        return innerIntervalDays
+        case .frequent:     return frequentIntervalDays
+        case .distant:      return distantIntervalDays
+        case .acquaintance: return acquaintanceIntervalDays
+        }
+    }
 
     /// Display label for a circle, falling back to the built-in name
     /// when the custom label has been cleared out.
@@ -59,6 +76,10 @@ final class CircleSettings {
         frequentColorHex     = defaults.string(forKey: Keys.frequentColorHex)     ?? "#4A7C59"
         distantColorHex      = defaults.string(forKey: Keys.distantColorHex)      ?? "#6B8EA8"
         acquaintanceColorHex = defaults.string(forKey: Keys.acquaintanceColorHex) ?? "#A89070"
+        innerIntervalDays        = Self.loadInterval(defaults, key: Keys.innerInterval,        fallback: Circle.inner.baseDaysBetweenHeartbeats)
+        frequentIntervalDays     = Self.loadInterval(defaults, key: Keys.frequentInterval,     fallback: Circle.frequent.baseDaysBetweenHeartbeats)
+        distantIntervalDays      = Self.loadInterval(defaults, key: Keys.distantInterval,      fallback: Circle.distant.baseDaysBetweenHeartbeats)
+        acquaintanceIntervalDays = Self.loadInterval(defaults, key: Keys.acquaintanceInterval, fallback: Circle.acquaintance.baseDaysBetweenHeartbeats)
     }
 
     // MARK: - Persistence
@@ -72,9 +93,26 @@ final class CircleSettings {
         static let frequentColorHex     = "nook.circle.color.frequent"
         static let distantColorHex      = "nook.circle.color.distant"
         static let acquaintanceColorHex = "nook.circle.color.acquaintance"
+        static let innerInterval        = "nook.circle.intervalDays.inner"
+        static let frequentInterval     = "nook.circle.intervalDays.frequent"
+        static let distantInterval      = "nook.circle.intervalDays.distant"
+        static let acquaintanceInterval = "nook.circle.intervalDays.acquaintance"
     }
 
     private func persist(_ value: String, key: String) {
         defaults.set(value, forKey: key)
+    }
+
+    /// Manual-only is stored as 0 so it stays distinguishable from
+    /// "never customized" (missing key → circle's built-in cadence).
+    private static func loadInterval(_ defaults: UserDefaults, key: String, fallback: Int?) -> Int? {
+        guard let stored = defaults.object(forKey: key) as? Int else { return fallback }
+        return stored == 0 ? nil : stored
+    }
+
+    private func persistInterval(_ value: Int?, key: String) {
+        defaults.set(value ?? 0, forKey: key)
+        // Cadence changes move nudge dates — let the scheduler know.
+        NotificationCenter.default.post(name: .nookReminderInputsDidChange, object: nil)
     }
 }

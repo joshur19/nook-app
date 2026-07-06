@@ -196,6 +196,191 @@ struct ConnectionDerivedHelperTests {
     }
 }
 
+// MARK: - Rhythm engine
+
+@MainActor
+struct RhythmEngineTests {
+
+    /// A fixed reference "now" so every calculation is reproducible.
+    private let now = Date(timeIntervalSince1970: 1_750_000_000)
+
+    private func makeEngine(
+        intervalDays: @escaping (nook.Circle) -> Int? = { $0.baseDaysBetweenHeartbeats }
+    ) -> RhythmEngine {
+        RhythmEngine(dateProvider: FixedDateProvider(now: now), intervalDays: intervalDays)
+    }
+
+    /// Asserts `date` lands within `base ± 3` days of `anchor`.
+    private func expectWithinFuzzWindow(
+        _ date: Date?, base: Int, of anchor: Date,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
+        let resolved = try #require(date, sourceLocation: sourceLocation)
+        let earliest = Calendar.current.date(byAdding: .day, value: base - 3, to: anchor)!
+        let latest = Calendar.current.date(byAdding: .day, value: base + 3, to: anchor)!
+        #expect(resolved >= earliest && resolved <= latest, sourceLocation: sourceLocation)
+    }
+
+    @Test func innerCircleHasNoHeartbeat() {
+        let connection = Connection(name: "Alex", circle: .inner)
+        #expect(makeEngine().nextHeartbeat(for: connection, from: now) == nil)
+    }
+
+    @Test func innerCircleWithoutFollowUpsHasNoReminder() {
+        let connection = Connection(name: "Alex", circle: .inner)
+        #expect(makeEngine().nextReminder(for: connection, from: now) == nil)
+    }
+
+    @Test func heartbeatFallsWithinFuzzWindow() throws {
+        // Vary creation instants so each connection derives its own offset.
+        for i in 0..<50 {
+            let created = now.addingTimeInterval(-days(10) + Double(i))
+            let connection = Connection(name: "Maya", circle: .distant, createdAt: created)
+            try expectWithinFuzzWindow(
+                makeEngine().nextHeartbeat(for: connection, from: now),
+                base: 90, of: created
+            )
+        }
+    }
+
+    @Test func heartbeatIsStableAcrossRecomputationsAndEngineInstances() {
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: now)
+        let engine = makeEngine()
+
+        let first = engine.nextHeartbeat(for: connection, from: now)
+        let second = engine.nextHeartbeat(for: connection, from: now)
+        // A fresh engine models a fresh app launch — the date must hold there too.
+        let fresh = makeEngine().nextHeartbeat(for: connection, from: now)
+        #expect(first == second)
+        #expect(first == fresh)
+    }
+
+    @Test func customIntervalDrivesHeartbeat() throws {
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: now)
+        let engine = makeEngine(intervalDays: { $0 == .frequent ? 60 : nil })
+        try expectWithinFuzzWindow(
+            engine.nextHeartbeat(for: connection, from: now),
+            base: 60, of: now
+        )
+    }
+
+    @Test func manualOnlyIntervalDisablesHeartbeat() {
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: now)
+        let engine = makeEngine(intervalDays: { _ in nil })
+        #expect(engine.nextHeartbeat(for: connection, from: now) == nil)
+        #expect(engine.nextReminder(for: connection, from: now) == nil)
+    }
+
+    @Test func loggedMomentResetsTheInterval() throws {
+        let context = try TestStore.freshContext()
+
+        // Met 60 days ago and never logged since: the heartbeat target sits
+        // in the past (overdue).
+        let created = now.addingTimeInterval(-days(60))
+        let connection = Connection(name: "Alex", circle: .frequent, createdAt: created)
+        context.insert(connection)
+        try context.save()
+
+        let engine = makeEngine()
+        let overdue = try #require(engine.nextHeartbeat(for: connection, from: now))
+        #expect(overdue < now)
+
+        // Seeing them today moves the anchor: the next nudge is a full
+        // interval from the new moment, not from the old creation date.
+        context.insert(Moment(date: now, content: "Ran into each other", connection: connection))
+        try context.save()
+
+        try expectWithinFuzzWindow(
+            engine.nextHeartbeat(for: connection, from: now),
+            base: 30, of: now
+        )
+    }
+
+    @Test func milestoneBeforeHeartbeatOverridesIt() throws {
+        let context = try TestStore.freshContext()
+
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: now.addingTimeInterval(-days(1)))
+        context.insert(connection)
+        let followUpDate = now.addingTimeInterval(days(3))
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(1)),
+            content: "Caught up",
+            followUpTopic: "the move",
+            followUpDate: followUpDate,
+            connection: connection
+        ))
+        try context.save()
+
+        let reminder = try #require(makeEngine().nextReminder(for: connection, from: now))
+        #expect(reminder.type == .milestone)
+        #expect(reminder.date == followUpDate)
+        #expect(reminder.message == "Hi, remember to ask Maya about the move?")
+    }
+
+    @Test func heartbeatWinsWhenMilestoneFallsAfterIt() throws {
+        let context = try TestStore.freshContext()
+
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: now)
+        context.insert(connection)
+        context.insert(Moment(
+            date: now,
+            content: "Caught up",
+            followUpTopic: "the trip",
+            followUpDate: now.addingTimeInterval(days(90)),
+            connection: connection
+        ))
+        try context.save()
+
+        let engine = makeEngine()
+        let reminder = try #require(engine.nextReminder(for: connection, from: now))
+        #expect(reminder.type == .heartbeat)
+        #expect(reminder.date == engine.nextHeartbeat(for: connection, from: now))
+        #expect(reminder.message.contains("Maya"))
+    }
+
+    @Test func innerCircleMilestoneStillReminds() throws {
+        let context = try TestStore.freshContext()
+
+        let connection = Connection(name: "Alex", circle: .inner)
+        context.insert(connection)
+        let followUpDate = now.addingTimeInterval(days(7))
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(2)),
+            content: "Dinner",
+            followUpTopic: "the interview",
+            followUpDate: followUpDate,
+            connection: connection
+        ))
+        try context.save()
+
+        let reminder = try #require(makeEngine().nextReminder(for: connection, from: now))
+        #expect(reminder.type == .milestone)
+        #expect(reminder.date == followUpDate)
+        #expect(reminder.message == "Hi, remember to ask Alex about the interview?")
+    }
+
+    @Test func injectedClockDrivesConvenienceOverloads() throws {
+        let context = try TestStore.freshContext()
+
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: now)
+        context.insert(connection)
+        // Already past relative to the frozen clock — must not surface.
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(10)),
+            content: "Old",
+            followUpTopic: "stale topic",
+            followUpDate: now.addingTimeInterval(-days(4)),
+            connection: connection
+        ))
+        try context.save()
+
+        let engine = makeEngine()
+        #expect(engine.nextMilestone(for: connection) == nil)
+        let reminder = try #require(engine.nextReminder(for: connection))
+        #expect(reminder.type == .heartbeat)
+    }
+}
+
 // MARK: - Circle
 
 @MainActor
@@ -275,5 +460,72 @@ struct CircleSettingsTests {
         let settings = CircleSettings(defaults: try isolatedDefaults())
         settings.innerColorHex = "garbage"
         #expect(settings.color(for: .inner) == .nookTerracotta)
+    }
+
+    @Test func intervalsDefaultToCircleCadence() throws {
+        let settings = CircleSettings(defaults: try isolatedDefaults())
+        for circle in Circle.allCases {
+            #expect(settings.heartbeatDays(for: circle) == circle.baseDaysBetweenHeartbeats)
+        }
+    }
+
+    @Test func customIntervalPersistsAcrossInstances() throws {
+        let defaults = try isolatedDefaults()
+
+        let settings = CircleSettings(defaults: defaults)
+        settings.frequentIntervalDays = 60
+
+        let reloaded = CircleSettings(defaults: defaults)
+        #expect(reloaded.heartbeatDays(for: .frequent) == 60)
+    }
+
+    @Test func manualOnlyIntervalPersistsAsDistinctFromDefault() throws {
+        let defaults = try isolatedDefaults()
+
+        // Setting a circle to manual-only must survive a reload instead of
+        // snapping back to the built-in cadence.
+        let settings = CircleSettings(defaults: defaults)
+        settings.acquaintanceIntervalDays = nil
+
+        let reloaded = CircleSettings(defaults: defaults)
+        #expect(reloaded.heartbeatDays(for: .acquaintance) == nil)
+    }
+}
+
+// MARK: - Notification scheduling
+
+@MainActor
+struct NotificationSchedulerTests {
+
+    private let calendar = Calendar.current
+
+    private func at(hour: Int, of day: Date) -> Date {
+        calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+    }
+
+    @Test func futureTargetDeliversMidMorningOnTargetDay() {
+        let now = Date.now
+        let target = now.addingTimeInterval(days(5))
+        let delivery = NotificationScheduler.deliveryDate(for: target, now: now)
+        #expect(delivery == at(hour: NotificationScheduler.deliveryHour, of: target))
+    }
+
+    @Test func overdueTargetDeliversAtNextSlot() {
+        let overdue = Date.now.addingTimeInterval(-days(10))
+
+        // Before today's slot: fires today at the delivery hour.
+        let earlyNow = at(hour: NotificationScheduler.deliveryHour - 2, of: .now)
+        #expect(
+            NotificationScheduler.deliveryDate(for: overdue, now: earlyNow)
+                == at(hour: NotificationScheduler.deliveryHour, of: earlyNow)
+        )
+
+        // After today's slot: rolls over to tomorrow.
+        let lateNow = at(hour: NotificationScheduler.deliveryHour + 2, of: .now)
+        let tomorrowSlot = calendar.date(
+            byAdding: .day, value: 1,
+            to: at(hour: NotificationScheduler.deliveryHour, of: lateNow)
+        )!
+        #expect(NotificationScheduler.deliveryDate(for: overdue, now: lateNow) == tomorrowSlot)
     }
 }

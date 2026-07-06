@@ -10,6 +10,10 @@ extension ModelContext {
     func saveLoggingErrors() {
         do {
             try save()
+            // Every explicit save funnels through here, making it the one
+            // reliable "reminder inputs may have moved" signal for the
+            // notification scheduler.
+            NotificationCenter.default.post(name: .nookReminderInputsDidChange, object: nil)
         } catch {
             Self.logger.error("SwiftData save failed: \(error.localizedDescription, privacy: .public)")
         }

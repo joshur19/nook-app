@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import Combine
 
 enum AppTab {
     case home, settings
@@ -13,8 +14,13 @@ private enum AddSheet: String, Identifiable {
 }
 
 struct ContentView: View {
+    @Environment(CircleSettings.self) private var circleSettings
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
+
     @State private var selectedTab: AppTab = .home
     @State private var activeAddSheet: AddSheet?
+    @State private var scheduler = NotificationScheduler()
 
     @Query private var connections: [Connection]
 
@@ -50,6 +56,18 @@ struct ContentView: View {
             case .newMoment:
                 MomentComposerView(connection: nil)
             }
+        }
+        .task {
+            await scheduler.refresh(context: modelContext, settings: circleSettings)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Re-sync when returning to the app and when leaving it, so the
+            // pending queue reflects the latest data either way.
+            guard phase == .active || phase == .background else { return }
+            Task { await scheduler.refresh(context: modelContext, settings: circleSettings) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nookReminderInputsDidChange)) { _ in
+            Task { await scheduler.refresh(context: modelContext, settings: circleSettings) }
         }
     }
 }
