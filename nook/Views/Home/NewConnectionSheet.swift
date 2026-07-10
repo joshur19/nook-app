@@ -11,8 +11,9 @@ struct NewConnectionSheet: View {
     @State private var hasBirthday: Bool = false
     @State private var birthday: Date = .now
     @State private var partnerName: String = ""
-    @State private var favoriteThings: String = ""
     @State private var howWeMet: String = ""
+    @State private var customFieldLabel: String = ""
+    @State private var customFieldValue: String = ""
 
     var body: some View {
         NavigationStack {
@@ -39,8 +40,13 @@ struct NewConnectionSheet: View {
 
                 Section("Details") {
                     TextField("Partner's name (optional)", text: $partnerName)
-                    TextField("Favorite things (optional)", text: $favoriteThings, axis: .vertical)
-                    TextField("How you met (optional)", text: $howWeMet, axis: .vertical)
+                    TextField("How you met (optional)", text: $howWeMet)
+                    // Progressive disclosure like the birthday toggle: naming
+                    // the field reveals its value input.
+                    TextField("Your own field, e.g. Kids (optional)", text: $customFieldLabel)
+                    if !customFieldLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        TextField(customFieldLabel, text: $customFieldValue)
+                    }
                 }
             }
             .navigationTitle("New Connection")
@@ -67,13 +73,17 @@ struct NewConnectionSheet: View {
             return trimmed.isEmpty ? nil : trimmed
         }
 
+        // The custom field follows the follow-up rule: label and value are
+        // saved together or not at all.
+        let customLabel = trimmedOrNil(customFieldLabel)
         let connection = Connection(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             birthday: hasBirthday ? birthday : nil,
             circle: circle,
             partnerName: trimmedOrNil(partnerName),
-            favoriteThings: trimmedOrNil(favoriteThings),
-            howWeMet: trimmedOrNil(howWeMet)
+            howWeMet: trimmedOrNil(howWeMet),
+            customFieldLabel: customLabel,
+            customFieldValue: customLabel != nil ? trimmedOrNil(customFieldValue) : nil
         )
 
         modelContext.insert(connection)

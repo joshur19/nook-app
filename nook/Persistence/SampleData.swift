@@ -23,16 +23,18 @@ enum SampleData {
         let alex = Connection(
             name: "Alex",
             circle: .inner,
-            favoriteThings: "Long walks, oolong tea",
             howWeMet: "College roommate",
+            customFieldLabel: "Favorite tea",
+            customFieldValue: "Oolong",
             createdAt: .now.addingTimeInterval(-60 * 60 * 24 * 90)
         )
 
         let maya = Connection(
             name: "Maya",
             circle: .frequent,
-            favoriteThings: "Indie films, farmer's markets",
             howWeMet: "Met at a friend's dinner",
+            customFieldLabel: "Kids",
+            customFieldValue: "Emma & Leo",
             createdAt: .now.addingTimeInterval(-60 * 60 * 24 * 45)
         )
 

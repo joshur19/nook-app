@@ -34,6 +34,9 @@ struct ConnectionDetailView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 32)
             }
+            // Vault fields are single-line (Return dismisses); dragging the
+            // timeline is the other natural way to put the keyboard away.
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle(connection.name)
         .navigationBarTitleDisplayMode(.inline)

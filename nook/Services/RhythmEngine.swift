@@ -5,10 +5,12 @@ struct Reminder: Equatable {
     enum ReminderType {
         case milestone
         case heartbeat
+        case birthday
     }
 
     var date: Date
     var type: ReminderType
+    var title: String
     var message: String
 }
 
@@ -16,13 +18,16 @@ struct Reminder: Equatable {
 /// notifications, no persistence, no SwiftUI (`NotificationScheduler` turns
 /// the output into local notifications).
 ///
-/// Two kinds of nudges:
+/// Three kinds of nudges:
 /// - **Heartbeats:** recurring, at the per-circle cadence resolved via
 ///   `intervalDays` (user-customizable in Settings; `nil` means manual-only,
 ///   the inner circle's default) with a fuzzy ±3-day offset so reminders
 ///   don't feel mechanical.
 /// - **Milestones:** one-time follow-ups a moment carries (`followUpDate`).
 ///   A milestone that falls on or before the heartbeat target overrides it.
+/// - **Birthdays:** the next occurrence of `connection.birthday`, independent
+///   of the heartbeat/milestone pick — except a heartbeat landing on the
+///   birthday itself is dropped as redundant.
 ///
 /// The heartbeat anchors to `lastInteractionDate`, so logging a moment resets
 /// the interval — and because anchors differ per connection, a circle's
@@ -66,6 +71,43 @@ struct RhythmEngine {
         connection.nextPlannedFollowUp(after: now)
     }
 
+    /// The next occurrence of the connection's birthday (month and day), today
+    /// included. `nil` when no birthday is set. Feb 29 resolves to Mar 1 in
+    /// non-leap years via the `.nextTime` matching policy.
+    func nextBirthday(for connection: Connection, from now: Date) -> Date? {
+        guard let birthday = connection.birthday else { return nil }
+        let components = calendar.dateComponents([.month, .day], from: birthday)
+        // `nextDate` searches strictly after its argument; back up past
+        // midnight so a birthday today still counts as upcoming.
+        let searchStart = calendar.startOfDay(for: now).addingTimeInterval(-1)
+        return calendar.nextDate(after: searchStart, matching: components, matchingPolicy: .nextTime)
+    }
+
+    /// Everything to schedule for a connection: the heartbeat/milestone pick
+    /// plus the birthday. A heartbeat that lands on the birthday itself is
+    /// dropped — one nudge that day is enough, and the birthday is the better
+    /// one. A milestone survives the collision; its topic is concrete.
+    func reminders(for connection: Connection, from now: Date) -> [Reminder] {
+        let birthday = nextBirthday(for: connection, from: now).map {
+            // Title only — an empty body renders as a single-line notification.
+            Reminder(
+                date: $0,
+                type: .birthday,
+                title: "It's \(connection.name)'s birthday today!",
+                message: ""
+            )
+        }
+
+        guard let nudge = nextReminder(for: connection, from: now) else {
+            return birthday.map { [$0] } ?? []
+        }
+        guard let birthday else { return [nudge] }
+        if nudge.type == .heartbeat, calendar.isDate(nudge.date, inSameDayAs: birthday.date) {
+            return [birthday]
+        }
+        return [nudge, birthday]
+    }
+
     /// The single nudge to surface: the milestone wins whenever it falls on or
     /// before the heartbeat target (or when there is no heartbeat at all).
     func nextReminder(for connection: Connection, from now: Date) -> Reminder? {
@@ -77,7 +119,8 @@ struct RhythmEngine {
             return Reminder(
                 date: milestoneDate,
                 type: .milestone,
-                message: milestoneMessage(for: connection, topic: milestone.followUpTopic)
+                title: "Follow up with \(connection.name)",
+                message: milestoneBody(topic: milestone.followUpTopic)
             )
         }
 
@@ -85,6 +128,7 @@ struct RhythmEngine {
         return Reminder(
             date: heartbeatDate,
             type: .heartbeat,
+            title: "Nook",
             message: "It might be a nice time to reach out to \(connection.name)."
         )
     }
@@ -103,6 +147,14 @@ struct RhythmEngine {
         nextReminder(for: connection, from: dateProvider.now)
     }
 
+    func nextBirthday(for connection: Connection) -> Date? {
+        nextBirthday(for: connection, from: dateProvider.now)
+    }
+
+    func reminders(for connection: Connection) -> [Reminder] {
+        reminders(for: connection, from: dateProvider.now)
+    }
+
     // MARK: - Fuzzy offset
 
     /// Deterministic jitter seeded from raw bit patterns — not `Hasher`,
@@ -116,12 +168,15 @@ struct RhythmEngine {
 
     // MARK: - Messages
 
-    private func milestoneMessage(for connection: Connection, topic: String?) -> String {
+    /// The user's note is shown verbatim rather than embedded in a sentence —
+    /// notes are often full questions (possibly not in English), and grafting
+    /// them into a template produces garbled phrasing.
+    private func milestoneBody(topic: String?) -> String {
         // The follow-up invariant guarantees a topic alongside every date, but
         // rendering stays graceful for legacy records that predate the rule.
         if let topic, !topic.isEmpty {
-            return "Hi, remember to ask \(connection.name) about \(topic)?"
+            return topic
         }
-        return "Hi, remember to follow up with \(connection.name)?"
+        return "You planned to check in around now."
     }
 }

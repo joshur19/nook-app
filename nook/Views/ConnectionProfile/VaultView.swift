@@ -3,6 +3,7 @@ import SwiftUI
 struct VaultView: View {
     @Bindable var connection: Connection
     @Environment(CircleSettings.self) private var circleSettings
+    @Environment(\.modelContext) private var modelContext
 
     @State private var isEditingBirthday = false
     @State private var nameDraft: String
@@ -59,7 +60,9 @@ struct VaultView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .sheet(isPresented: $isEditingBirthday) {
+                // Explicit save on dismiss: birthday feeds the reminder
+                // schedule, and only an explicit save posts the refresh signal.
+                .sheet(isPresented: $isEditingBirthday, onDismiss: { modelContext.saveLoggingErrors() }) {
                     NavigationStack {
                         DatePicker(
                             "Birthday",
@@ -106,29 +109,20 @@ struct VaultView: View {
                     .multilineTextAlignment(.trailing)
                 }
 
-                infoRow(label: "Favorite things") {
-                    TextField(
-                        "What lights them up?",
-                        text: Binding(
-                            get: { connection.favoriteThings ?? "" },
-                            set: { connection.favoriteThings = $0.isEmpty ? nil : $0 }
-                        ),
-                        axis: .vertical
-                    )
-                    .multilineTextAlignment(.trailing)
-                }
-
+                // Single-line on purpose: vault facts should be a few words,
+                // and Return doubling as keyboard dismissal depends on it.
                 infoRow(label: "How you met") {
                     TextField(
                         "The story of how you met",
                         text: Binding(
                             get: { connection.howWeMet ?? "" },
                             set: { connection.howWeMet = $0.isEmpty ? nil : $0 }
-                        ),
-                        axis: .vertical
+                        )
                     )
                     .multilineTextAlignment(.trailing)
                 }
+
+                customFieldRow
             }
             .font(.subheadline)
         }
@@ -137,6 +131,36 @@ struct VaultView: View {
             RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius)
                 .fill(.thinMaterial)
         )
+    }
+
+    /// The user-defined row: same layout as `infoRow`, but the label itself is
+    /// editable, so each connection can carry one detail Nook didn't predict
+    /// ("Kids", "Allergies", "Favorite tea", …).
+    private var customFieldRow: some View {
+        HStack(alignment: .center, spacing: 12) {
+            TextField(
+                "Add a field",
+                text: Binding(
+                    get: { connection.customFieldLabel ?? "" },
+                    set: { connection.customFieldLabel = $0.isEmpty ? nil : $0 }
+                )
+            )
+            .foregroundStyle(.secondary)
+
+            Spacer(minLength: 16)
+
+            if connection.customFieldLabel != nil {
+                TextField(
+                    "Add detail",
+                    text: Binding(
+                        get: { connection.customFieldValue ?? "" },
+                        set: { connection.customFieldValue = $0.isEmpty ? nil : $0 }
+                    )
+                )
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
     }
 
     private func infoRow<Content: View>(
@@ -162,8 +186,9 @@ struct VaultView: View {
             birthday: Date(),
             circle: .inner,
             partnerName: "Sam",
-            favoriteThings: "Oolong tea, long walks",
-            howWeMet: "College roommate"
+            howWeMet: "College roommate",
+            customFieldLabel: "Favorite tea",
+            customFieldValue: "Oolong"
         )
     )
     .environment(CircleSettings())

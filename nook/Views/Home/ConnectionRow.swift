@@ -45,8 +45,9 @@ struct ConnectionRow: View {
             birthday: nil,
             circle: .frequent,
             partnerName: "Sam",
-            favoriteThings: "Oolong tea, long walks",
-            howWeMet: "College roommate"
+            howWeMet: "College roommate",
+            customFieldLabel: "Favorite tea",
+            customFieldValue: "Oolong"
         )
     )
     .environment(CircleSettings())

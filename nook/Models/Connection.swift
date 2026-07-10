@@ -7,8 +7,12 @@ final class Connection {
     var birthday: Date?
     var circle: Circle
     var partnerName: String?
-    var favoriteThings: String?
     var howWeMet: String?
+    // One user-defined vault row: the user names the field ("Kids", "Allergies",
+    // …) and fills its value. Label and value are stored independently so a
+    // half-filled row survives editing.
+    var customFieldLabel: String?
+    var customFieldValue: String?
     // Default value keeps lightweight migration possible for pre-existing records.
     var createdAt: Date = Date.now
 
@@ -22,16 +26,18 @@ final class Connection {
         birthday: Date? = nil,
         circle: Circle,
         partnerName: String? = nil,
-        favoriteThings: String? = nil,
         howWeMet: String? = nil,
+        customFieldLabel: String? = nil,
+        customFieldValue: String? = nil,
         createdAt: Date = .now
     ) {
         self.name = name
         self.birthday = birthday
         self.circle = circle
         self.partnerName = partnerName
-        self.favoriteThings = favoriteThings
         self.howWeMet = howWeMet
+        self.customFieldLabel = customFieldLabel
+        self.customFieldValue = customFieldValue
         self.createdAt = createdAt
     }
 }

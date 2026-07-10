@@ -43,8 +43,11 @@ final class NotificationScheduler {
     /// notification queue to match.
     func refresh(connections: [Connection], settings: CircleSettings, now: Date = .now) async {
         let engine = RhythmEngine(intervalDays: { settings.heartbeatDays(for: $0) })
+        // Soonest-first before capping: when candidates exceed the iOS pending
+        // limit, the near-term reminders survive and the far-out ones drop —
+        // they'll be re-added by a later refresh as the horizon rolls forward.
         let reminders = connections
-            .compactMap { engine.nextReminder(for: $0, from: now) }
+            .flatMap { engine.reminders(for: $0, from: now) }
             .sorted { $0.date < $1.date }
             .prefix(Self.maxScheduled)
 
@@ -61,7 +64,7 @@ final class NotificationScheduler {
         var scheduled = 0
         for reminder in reminders {
             let content = UNMutableNotificationContent()
-            content.title = "Nook"
+            content.title = reminder.title
             content.body = reminder.message
             content.sound = .default
 

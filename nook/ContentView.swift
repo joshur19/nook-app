@@ -99,15 +99,18 @@ private struct FloatingTabBar: View {
                     Label("New Connection", systemImage: "person.badge.plus")
                 }
             } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 22))
-                    Text("Add")
-                        .font(.caption2)
-                }
-                .foregroundStyle(Color.nookForestGreen)
-                .frame(maxWidth: .infinity)
+                // A filled, bordered circle with no caption: reads as a
+                // button living in the bar, not a third tab — the tabs own
+                // the green selection tint, so this stays visually distinct.
+                Image(systemName: "plus")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.nookCream)
+                    .frame(width: 48, height: 48)
+                    .background(SwiftUI.Circle().fill(Color.nookForestGreen))
+                    .overlay(SwiftUI.Circle().strokeBorder(Color.nookCream, lineWidth: 2))
+                    .frame(maxWidth: .infinity)
             }
+            .accessibilityLabel("Add")
 
             tabButton(icon: "gearshape", filledIcon: "gearshape.fill", label: "Settings", isSelected: selectedTab == .settings) {
                 selectedTab = .settings
@@ -135,7 +138,7 @@ private struct FloatingTabBar: View {
                 Text(label)
                     .font(.caption2)
             }
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .foregroundStyle(isSelected ? Color.nookForestGreen : Color.secondary)
             .frame(maxWidth: .infinity)
         }
     }

@@ -54,8 +54,9 @@ struct ConnectionPersistenceTests {
             birthday: Date(timeIntervalSince1970: 0),
             circle: .frequent,
             partnerName: "Sam",
-            favoriteThings: "Oolong tea",
-            howWeMet: "College roommate"
+            howWeMet: "College roommate",
+            customFieldLabel: "Favorite tea",
+            customFieldValue: "Oolong"
         )
         context.insert(connection)
         try context.save()
@@ -66,6 +67,8 @@ struct ConnectionPersistenceTests {
         #expect(saved.name == "Alex")
         #expect(saved.circle == .frequent)
         #expect(saved.partnerName == "Sam")
+        #expect(saved.customFieldLabel == "Favorite tea")
+        #expect(saved.customFieldValue == "Oolong")
     }
 
     @Test func newConnectionGetsCreationDate() throws {
@@ -314,7 +317,8 @@ struct RhythmEngineTests {
         let reminder = try #require(makeEngine().nextReminder(for: connection, from: now))
         #expect(reminder.type == .milestone)
         #expect(reminder.date == followUpDate)
-        #expect(reminder.message == "Hi, remember to ask Maya about the move?")
+        #expect(reminder.title == "Follow up with Maya")
+        #expect(reminder.message == "the move")
     }
 
     @Test func heartbeatWinsWhenMilestoneFallsAfterIt() throws {
@@ -356,7 +360,8 @@ struct RhythmEngineTests {
         let reminder = try #require(makeEngine().nextReminder(for: connection, from: now))
         #expect(reminder.type == .milestone)
         #expect(reminder.date == followUpDate)
-        #expect(reminder.message == "Hi, remember to ask Alex about the interview?")
+        #expect(reminder.title == "Follow up with Alex")
+        #expect(reminder.message == "the interview")
     }
 
     @Test func injectedClockDrivesConvenienceOverloads() throws {
@@ -378,6 +383,93 @@ struct RhythmEngineTests {
         #expect(engine.nextMilestone(for: connection) == nil)
         let reminder = try #require(engine.nextReminder(for: connection))
         #expect(reminder.type == .heartbeat)
+    }
+
+    // MARK: Birthdays
+
+    /// A birth date (year 1990) whose month/day match `now` shifted by `days`.
+    private func birthday(daysFromNow offset: Double) throws -> Date {
+        let calendar = Calendar.current
+        var components = calendar.dateComponents(
+            [.month, .day], from: now.addingTimeInterval(days(offset))
+        )
+        components.year = 1990
+        return try #require(calendar.date(from: components))
+    }
+
+    @Test func noBirthdayMeansNoBirthdayReminder() {
+        let connection = Connection(name: "Alex", circle: .frequent, createdAt: now)
+        #expect(makeEngine().nextBirthday(for: connection, from: now) == nil)
+        #expect(makeEngine().reminders(for: connection, from: now).allSatisfy { $0.type != .birthday })
+    }
+
+    @Test func upcomingBirthdaySurfacesThisYear() throws {
+        let connection = Connection(
+            name: "Maya", birthday: try birthday(daysFromNow: 40), circle: .inner
+        )
+        let next = try #require(makeEngine().nextBirthday(for: connection, from: now))
+        let expected = Calendar.current.startOfDay(for: now.addingTimeInterval(days(40)))
+        #expect(Calendar.current.isDate(next, inSameDayAs: expected))
+
+        let reminders = makeEngine().reminders(for: connection, from: now)
+        #expect(reminders.count == 1)
+        #expect(reminders[0].type == .birthday)
+        #expect(reminders[0].title == "It's Maya's birthday today!")
+        #expect(reminders[0].message.isEmpty)
+    }
+
+    @Test func passedBirthdayRollsToNextYear() throws {
+        let connection = Connection(
+            name: "Maya", birthday: try birthday(daysFromNow: -40), circle: .inner
+        )
+        let next = try #require(makeEngine().nextBirthday(for: connection, from: now))
+        #expect(next > now)
+        let components = Calendar.current.dateComponents([.month, .day], from: next)
+        let expected = Calendar.current.dateComponents(
+            [.month, .day], from: now.addingTimeInterval(-days(40))
+        )
+        #expect(components == expected)
+    }
+
+    @Test func birthdayTodayCountsAsUpcoming() throws {
+        let connection = Connection(
+            name: "Maya", birthday: try birthday(daysFromNow: 0), circle: .inner
+        )
+        let next = try #require(makeEngine().nextBirthday(for: connection, from: now))
+        #expect(Calendar.current.isDate(next, inSameDayAs: now))
+    }
+
+    @Test func heartbeatLandingOnBirthdayIsDropped() throws {
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: now)
+        let engine = makeEngine()
+        let heartbeatDate = try #require(engine.nextHeartbeat(for: connection, from: now))
+        connection.birthday = heartbeatDate
+
+        let reminders = engine.reminders(for: connection, from: now)
+        #expect(reminders.count == 1)
+        #expect(reminders[0].type == .birthday)
+    }
+
+    @Test func milestoneOnBirthdaySurvivesAlongsideIt() throws {
+        let context = try TestStore.freshContext()
+        let followUpDate = now.addingTimeInterval(days(5))
+        let connection = Connection(
+            name: "Maya", birthday: try birthday(daysFromNow: 5), circle: .inner
+        )
+        context.insert(connection)
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(1)),
+            content: "Caught up",
+            followUpTopic: "the move",
+            followUpDate: followUpDate,
+            connection: connection
+        ))
+        try context.save()
+
+        let types = makeEngine().reminders(for: connection, from: now).map(\.type)
+        #expect(types.contains(.milestone))
+        #expect(types.contains(.birthday))
+        #expect(types.count == 2)
     }
 }
 
