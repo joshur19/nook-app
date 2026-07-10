@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 struct VaultView: View {
     @Bindable var connection: Connection
@@ -51,7 +52,7 @@ struct VaultView: View {
                         isEditingBirthday = true
                     } label: {
                         if let birthday = connection.birthday {
-                            Text(birthday.formatted(date: .abbreviated, time: .omitted))
+                            Text(birthday.formatted(.dateTime.month(.abbreviated).day()))
                                 .foregroundStyle(.primary)
                         } else {
                             Text("Add birthday")
@@ -63,39 +64,13 @@ struct VaultView: View {
                 // Explicit save on dismiss: birthday feeds the reminder
                 // schedule, and only an explicit save posts the refresh signal.
                 .sheet(isPresented: $isEditingBirthday, onDismiss: { modelContext.saveLoggingErrors() }) {
-                    NavigationStack {
-                        DatePicker(
-                            "Birthday",
-                            selection: Binding(
-                                get: { connection.birthday ?? Date() },
-                                set: { connection.birthday = $0 }
-                            ),
-                            displayedComponents: .date
-                        )
-                        .datePickerStyle(.graphical)
-                        .tint(Color.nookForestGreen)
-                        .padding(.horizontal)
-                        .navigationTitle("Birthday")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Clear") {
-                                    connection.birthday = nil
-                                    isEditingBirthday = false
-                                }
-                                .foregroundStyle(Color.nookTerracotta)
-                            }
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") {
-                                    if connection.birthday == nil {
-                                        connection.birthday = Date()
-                                    }
-                                    isEditingBirthday = false
-                                }
-                            }
-                        }
-                    }
-                    .presentationDetents([.medium])
+                    BirthdayEditorSheet(connection: connection)
+                        // Wheels are ~216pt + inline nav bar + home indicator;
+                        // a fixed detent hugs them instead of .medium's half screen.
+                        .presentationDetents([.height(320)])
+                        // Opaque: the system sheet material lets the green
+                        // New Moment bar behind bleed through.
+                        .presentationBackground(Color.nookCream)
                 }
 
                 infoRow(label: "Partner") {
@@ -159,6 +134,50 @@ struct VaultView: View {
                 )
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+
+    /// Month + day only — a birthday has no meaningful year. Edits are held
+    /// locally and committed on Done, so a swipe-dismiss changes nothing.
+    private struct BirthdayEditorSheet: View {
+        let connection: Connection
+        @Environment(\.dismiss) private var dismiss
+
+        @State private var month: Int
+        @State private var day: Int
+
+        init(connection: Connection) {
+            self.connection = connection
+            let components = Calendar.current.dateComponents(
+                [.month, .day],
+                from: connection.birthday ?? .now
+            )
+            _month = State(initialValue: components.month ?? 1)
+            _day = State(initialValue: components.day ?? 1)
+        }
+
+        var body: some View {
+            NavigationStack {
+                MonthDayPicker(month: $month, day: $day)
+                    .padding(.horizontal)
+                    .navigationTitle("Birthday")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Clear") {
+                                connection.birthday = nil
+                                dismiss()
+                            }
+                            .foregroundStyle(Color.nookTerracotta)
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") {
+                                connection.birthday = MonthDayPicker.date(month: month, day: day)
+                                dismiss()
+                            }
+                        }
+                    }
             }
         }
     }

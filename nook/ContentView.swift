@@ -20,9 +20,18 @@ struct ContentView: View {
 
     @State private var selectedTab: AppTab = .home
     @State private var activeAddSheet: AddSheet?
+    @State private var homePath: [Connection] = []
+    @State private var momentComposerConnection: Connection?
     @State private var scheduler = NotificationScheduler()
 
     @Query private var connections: [Connection]
+
+    /// The connection whose detail view is on top of the Home stack, if any —
+    /// while one is visible the tab bar morphs into a "New Moment" button.
+    private var detailConnection: Connection? {
+        guard selectedTab == .home else { return nil }
+        return homePath.last
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -30,8 +39,11 @@ struct ContentView: View {
             Color.nookCream.ignoresSafeArea()
 
             // Both views stay alive so HomeView's navigation stack is preserved on tab switch
+            // Bar clearance lives on each scroll surface as a content margin
+            // (NookTheme.tabBarClearance) — a safeAreaInset out here doesn't
+            // reach List/Form inside the NavigationStacks.
             ZStack {
-                HomeView()
+                HomeView(path: $homePath)
                     .opacity(selectedTab == .home ? 1 : 0)
                     .allowsHitTesting(selectedTab == .home)
 
@@ -39,14 +51,13 @@ struct ContentView: View {
                     .opacity(selectedTab == .settings ? 1 : 0)
                     .allowsHitTesting(selectedTab == .settings)
             }
-            .safeAreaInset(edge: .bottom) {
-                Color.clear.frame(height: 88)
-            }
 
-            FloatingTabBar(
+            BottomBar(
                 selectedTab: $selectedTab,
                 canAddMoment: !connections.isEmpty,
-                onAdd: { activeAddSheet = $0 }
+                detailConnection: detailConnection,
+                onAdd: { activeAddSheet = $0 },
+                onNewMoment: { momentComposerConnection = $0 }
             )
         }
         .sheet(item: $activeAddSheet) { sheet in
@@ -56,6 +67,9 @@ struct ContentView: View {
             case .newMoment:
                 MomentComposerView(connection: nil)
             }
+        }
+        .sheet(item: $momentComposerConnection) { connection in
+            MomentComposerView(connection: connection)
         }
         .task {
             await scheduler.refresh(context: modelContext, settings: circleSettings)
@@ -72,14 +86,60 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Floating Tab Bar
+// MARK: - Bottom Bar
 
-private struct FloatingTabBar: View {
+/// The floating tab bar — except while a connection detail view is open, when
+/// it morphs into one long "New Moment" button. Tabs make no sense mid-stack
+/// (switching away and back used to strand you on the detail view), and the
+/// bottom of the screen is where a log button belongs for one-handed use.
+private struct BottomBar: View {
     @Binding var selectedTab: AppTab
     let canAddMoment: Bool
+    let detailConnection: Connection?
     let onAdd: (AddSheet) -> Void
+    let onNewMoment: (Connection) -> Void
+
+    private var isDetail: Bool { detailConnection != nil }
 
     var body: some View {
+        ZStack {
+            if let connection = detailConnection {
+                newMomentButton(for: connection)
+            } else {
+                tabBar
+            }
+        }
+        // One capsule shared by both states (contents crossfade over it), so
+        // the switch reads as the bar morphing rather than being swapped out.
+        .background {
+            ZStack {
+                GlassCapsule().opacity(isDetail ? 0 : 1)
+                Capsule()
+                    .fill(Color.nookForestGreen)
+                    .opacity(isDetail ? 1 : 0)
+            }
+        }
+        .padding(.horizontal, isDetail ? 24 : 44)
+        .padding(.bottom, 8)
+        .animation(.spring(duration: 0.35), value: isDetail)
+    }
+
+    private func newMomentButton(for connection: Connection) -> some View {
+        Button {
+            onNewMoment(connection)
+        } label: {
+            Label("New Moment", systemImage: "plus.bubble.fill")
+                .font(.headline)
+                .foregroundStyle(Color.nookCream)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
+                .contentShape(Capsule())
+        }
+        .transition(.opacity)
+        .accessibilityLabel("Log a new moment")
+    }
+
+    private var tabBar: some View {
         HStack(spacing: 0) {
             tabButton(icon: "house", filledIcon: "house.fill", label: "Connections", isSelected: selectedTab == .home) {
                 selectedTab = .home
@@ -118,9 +178,7 @@ private struct FloatingTabBar: View {
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 8)
-        .modifier(GlassBarBackground())
-        .padding(.horizontal, 44)
-        .padding(.bottom, 8)
+        .transition(.opacity)
     }
 
     @ViewBuilder
@@ -145,14 +203,14 @@ private struct FloatingTabBar: View {
 }
 
 // Liquid Glass on iOS 26+, thinMaterial capsule on earlier versions
-private struct GlassBarBackground: ViewModifier {
-    func body(content: Content) -> some View {
+private struct GlassCapsule: View {
+    var body: some View {
         if #available(iOS 26, *) {
-            content
+            Color.clear
                 .glassEffect(.regular, in: Capsule())
         } else {
-            content
-                .background(.thinMaterial, in: Capsule())
+            Capsule()
+                .fill(.thinMaterial)
                 .shadow(color: .black.opacity(0.08), radius: 20, y: 6)
         }
     }

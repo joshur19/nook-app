@@ -9,7 +9,8 @@ struct NewConnectionSheet: View {
     @State private var name: String = ""
     @State private var circle: Circle = .frequent
     @State private var hasBirthday: Bool = false
-    @State private var birthday: Date = .now
+    @State private var birthdayMonth: Int = Calendar.current.component(.month, from: .now)
+    @State private var birthdayDay: Int = Calendar.current.component(.day, from: .now)
     @State private var partnerName: String = ""
     @State private var howWeMet: String = ""
     @State private var customFieldLabel: String = ""
@@ -30,11 +31,7 @@ struct NewConnectionSheet: View {
                     Toggle("Add birthday", isOn: $hasBirthday)
 
                     if hasBirthday {
-                        DatePicker(
-                            "Birthday",
-                            selection: $birthday,
-                            displayedComponents: .date
-                        )
+                        MonthDayPicker(month: $birthdayMonth, day: $birthdayDay)
                     }
                 }
 
@@ -78,7 +75,7 @@ struct NewConnectionSheet: View {
         let customLabel = trimmedOrNil(customFieldLabel)
         let connection = Connection(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            birthday: hasBirthday ? birthday : nil,
+            birthday: hasBirthday ? MonthDayPicker.date(month: birthdayMonth, day: birthdayDay) : nil,
             circle: circle,
             partnerName: trimmedOrNil(partnerName),
             howWeMet: trimmedOrNil(howWeMet),

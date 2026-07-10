@@ -7,7 +7,6 @@ struct ConnectionDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
-    @State private var isPresentingNewMoment = false
     @State private var isConfirmingDelete = false
 
     var body: some View {
@@ -32,24 +31,17 @@ struct ConnectionDetailView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
-                .padding(.bottom, 32)
             }
+            .contentMargins(.bottom, NookTheme.tabBarClearance, for: .scrollContent)
             // Vault fields are single-line (Return dismisses); dragging the
             // timeline is the other natural way to put the keyboard away.
             .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle(connection.name)
         .navigationBarTitleDisplayMode(.inline)
+        // "New Moment" lives in the floating bottom bar (ContentView), which
+        // morphs from tab bar to log button while this view is on the stack.
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    isPresentingNewMoment = true
-                } label: {
-                    Label("New Moment", systemImage: "plus.bubble.fill")
-                }
-                .accessibilityLabel("Log a new moment")
-            }
-
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button(role: .destructive) {
@@ -61,9 +53,6 @@ struct ConnectionDetailView: View {
                     Label("More", systemImage: "ellipsis.circle")
                 }
             }
-        }
-        .sheet(isPresented: $isPresentingNewMoment) {
-            MomentComposerView(connection: connection)
         }
         .alert("Delete \(connection.name)?", isPresented: $isConfirmingDelete) {
             Button("Delete", role: .destructive) {

@@ -2,6 +2,10 @@ import SwiftUI
 import SwiftData
 
 struct HomeView: View {
+    /// Hoisted to ContentView so the floating tab bar knows when a detail
+    /// view is open and can morph into a "New Moment" button.
+    @Binding var path: [Connection]
+
     @Environment(\.modelContext) private var modelContext
     @Environment(CircleSettings.self) private var circleSettings
     @Query(sort: \Connection.name, order: .forward)
@@ -19,7 +23,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ZStack {
                 Color.nookCream
                     .ignoresSafeArea()
@@ -31,6 +35,9 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Nook")
+            .navigationDestination(for: Connection.self) { connection in
+                ConnectionDetailView(connection: connection)
+            }
             .sheet(isPresented: $isPresentingNewConnection) {
                 NewConnectionSheet()
             }
@@ -82,9 +89,7 @@ struct HomeView: View {
             ForEach(groupedConnections, id: \.circle.id) { group in
                 Section {
                     ForEach(group.items) { connection in
-                        NavigationLink {
-                            ConnectionDetailView(connection: connection)
-                        } label: {
+                        NavigationLink(value: connection) {
                             ConnectionRow(connection: connection)
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -114,6 +119,7 @@ struct HomeView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color.nookCream)
+        .contentMargins(.bottom, NookTheme.tabBarClearance, for: .scrollContent)
     }
 
     private func delete(_ connection: Connection) {
@@ -124,7 +130,7 @@ struct HomeView: View {
 }
 
 #Preview {
-    HomeView()
+    HomeView(path: .constant([]))
         .modelContainer(SampleData.previewContainer())
         .environment(CircleSettings())
 }

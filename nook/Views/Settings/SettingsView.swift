@@ -9,21 +9,28 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                ForEach(Circle.allCases) { circle in
-                    Section {
+                // One row per circle — color, name, and nudge cadence side by
+                // side — instead of a whole section each; the footer carries
+                // the explanation once.
+                Section {
+                    ForEach(Circle.allCases) { circle in
                         circleRow(for: circle)
-                        intervalRow(for: circle)
-                    } header: {
-                        Text(settings.label(for: circle))
-                    } footer: {
-                        if circle == Circle.allCases.last {
-                            Text("Nook nudges you to reach out at roughly these rhythms — a few days of natural drift keeps it human. Logging a moment resets the clock.")
-                        }
                     }
+                } header: {
+                    // "Nudges" sits over the cadence menus so the bare
+                    // dropdowns don't need per-row labels.
+                    HStack {
+                        Text("Circles")
+                        Spacer()
+                        Text("Nudges")
+                    }
+                } footer: {
+                    Text("Nook nudges you to reach out at roughly these rhythms — a few days of natural drift keeps it human. Logging a moment resets the clock.")
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Color.nookCream.ignoresSafeArea())
+            .contentMargins(.bottom, NookTheme.tabBarClearance, for: .scrollContent)
             .navigationTitle("Settings")
         }
     }
@@ -36,29 +43,30 @@ struct SettingsView: View {
                 .frame(width: 28)
 
             TextField(circle.displayName, text: labelBinding(for: circle))
-        }
-    }
 
-    @ViewBuilder
-    private func intervalRow(for circle: Circle) -> some View {
-        Picker("Nudges", selection: intervalBinding(for: circle)) {
-            ForEach(Self.intervalOptions, id: \.self) { option in
-                Text(Self.intervalLabel(option)).tag(option)
+            Spacer(minLength: 8)
+
+            Picker("Nudges", selection: intervalBinding(for: circle)) {
+                ForEach(Self.intervalOptions, id: \.self) { option in
+                    Text(Self.intervalLabel(option)).tag(option)
+                }
             }
+            .labelsHidden()
+            .fixedSize()
         }
     }
 
     private static func intervalLabel(_ days: Int?) -> String {
         switch days {
-        case nil: return "Manual only"
-        case 7: return "Roughly every week"
-        case 14: return "Roughly every 2 weeks"
-        case 30: return "Roughly every month"
-        case 60: return "Roughly every 2 months"
-        case 90: return "Roughly every 3 months"
-        case 180: return "Roughly every 6 months"
-        case 365: return "Roughly every year"
-        case let value?: return "Roughly every \(value) days"
+        case nil: return "Manual"
+        case 7: return "Weekly"
+        case 14: return "Every 2 weeks"
+        case 30: return "Monthly"
+        case 60: return "Every 2 months"
+        case 90: return "Every 3 months"
+        case 180: return "Every 6 months"
+        case 365: return "Yearly"
+        case let value?: return "Every \(value) days"
         }
     }
 

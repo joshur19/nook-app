@@ -5,11 +5,11 @@ struct ConnectionRow: View {
     @Environment(CircleSettings.self) private var circleSettings
 
     private var subtitle: String {
-        if let latest = connection.latestMoment {
-            let formatted = latest.date.formatted(date: .abbreviated, time: .omitted)
-            return "Last moment · \(formatted)"
+        guard let latest = connection.latestMoment else {
+            return "Log your first moment"
         }
-        return "Tap to start their story"
+        let formatted = latest.date.formatted(date: .abbreviated, time: .omitted)
+        return "Last moment · \(formatted)"
     }
 
     var body: some View {
@@ -19,9 +19,12 @@ struct ConnectionRow: View {
                     .font(.nookHeadline())
                     .foregroundStyle(.primary)
 
+                // One line always, so every row keeps the same height.
+                // Tertiary, not secondary: the name should carry the row.
                 Text(subtitle)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
 
             Spacer()
