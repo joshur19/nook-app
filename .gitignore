@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Xcode user state
+xcuserdata/
+*.xcuserstate
+
+# Secrets & signing material (guard rails — none exist today)
+.env*
+*.p12
+*.pem
+*.mobileprovision
+
+# Local-only dev docs & tooling
+CLAUDE.md
+.claude/
+security-audit-checklist.md
+security-audit-report.md
