@@ -11,9 +11,6 @@ struct MomentComposerView: View {
     /// When set, the composer edits this moment instead of creating a new one.
     private let momentToEdit: Moment?
 
-    @Query(sort: \Connection.name, order: .forward)
-    private var connections: [Connection]
-
     @State private var selectedConnection: Connection?
     @State private var date: Date
     @State private var content: String
@@ -137,15 +134,19 @@ struct MomentComposerView: View {
                 Text("New moment with")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Picker("Connection", selection: $selectedConnection) {
-                    Text("Choose someone…").tag(Connection?.none)
-                    ForEach(connections) { connection in
-                        Text(connection.name).tag(Connection?.some(connection))
+                // A pushed, searchable list instead of a menu picker — menus
+                // don't scale past a dozen names and can't be filtered.
+                NavigationLink {
+                    ConnectionPickerView(selection: $selectedConnection)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(selectedConnection?.name ?? "Choose someone…")
+                            .font(.nookHeadline())
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
                     }
+                    .foregroundStyle(Color.nookForestGreen)
                 }
-                .pickerStyle(.menu)
-                .tint(Color.nookForestGreen)
-                .font(.nookHeadline())
             }
         }
     }
@@ -194,6 +195,65 @@ struct MomentComposerView: View {
 
         modelContext.saveLoggingErrors()
         dismiss()
+    }
+}
+
+/// Full-screen connection chooser for the from-Home composer flow. Built for
+/// speed on long lists: the search field comes up focused so two letters
+/// narrow the list, and rows sort by last interaction — the person you're
+/// logging about is usually someone you just talked to.
+private struct ConnectionPickerView: View {
+    @Binding var selection: Connection?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(CircleSettings.self) private var circleSettings
+    @Query private var connections: [Connection]
+
+    @State private var query = ""
+    @State private var isSearchPresented = true
+
+    private var results: [Connection] {
+        let ranked = connections.sorted {
+            if $0.lastInteractionDate != $1.lastInteractionDate {
+                return $0.lastInteractionDate > $1.lastInteractionDate
+            }
+            return $0.name < $1.name
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return ranked }
+        return ranked.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    var body: some View {
+        List(results) { connection in
+            Button {
+                selection = connection
+                dismiss()
+            } label: {
+                HStack(spacing: 10) {
+                    SwiftUI.Circle()
+                        .fill(circleSettings.color(for: connection.circle))
+                        .frame(width: 8, height: 8)
+                    Text(connection.name)
+                        .foregroundStyle(.primary)
+                    if connection === selection {
+                        Spacer()
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.nookForestGreen)
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.nookCream)
+        .navigationTitle("Choose someone")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(
+            text: $query,
+            isPresented: $isSearchPresented,
+            placement: .navigationBarDrawer(displayMode: .always)
+        )
     }
 }
 

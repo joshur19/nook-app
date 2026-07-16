@@ -34,7 +34,9 @@ struct HomeView: View {
                     listContent
                 }
             }
-            .navigationTitle("Nook")
+            // No title over the empty state — the welcome message is the
+            // headline there, and "Nook" crowding it read as visual noise.
+            .navigationTitle(connections.isEmpty ? "" : "Nook")
             .navigationDestination(for: Connection.self) { connection in
                 ConnectionDetailView(connection: connection)
             }

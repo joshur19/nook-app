@@ -1,7 +1,15 @@
 import SwiftUI
+import SwiftData
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(CircleSettings.self) private var settings
+    @Environment(\.modelContext) private var modelContext
+
+    @State private var exportDocument: CSVDocument?
+    @State private var isExporting = false
+    @State private var isImporting = false
+    @State private var importMessage: String?
 
     /// Friendly cadence choices; `nil` means manual-only (no heartbeats).
     private static let intervalOptions: [Int?] = [nil, 7, 14, 30, 60, 90, 180, 365]
@@ -27,12 +35,84 @@ struct SettingsView: View {
                 } footer: {
                     Text("Nook nudges you to reach out at roughly these rhythms — a few days of natural drift keeps it human. Logging a moment resets the clock.")
                 }
+
+                Section {
+                    Button("Export CSV", action: beginExport)
+                    Button("Import CSV") { isImporting = true }
+                } header: {
+                    Text("Backup")
+                } footer: {
+                    Text("Your journal as a single CSV file. It never leaves this device unless you share it; importing adds what's missing and never duplicates.")
+                }
             }
             .scrollContentBackground(.hidden)
             .background(Color.nookCream.ignoresSafeArea())
             .contentMargins(.bottom, NookTheme.tabBarClearance, for: .scrollContent)
             .navigationTitle("Settings")
+            .fileExporter(
+                isPresented: $isExporting,
+                document: exportDocument,
+                contentType: .commaSeparatedText,
+                defaultFilename: Self.exportFilename()
+            ) { _ in }
+            .fileImporter(
+                isPresented: $isImporting,
+                allowedContentTypes: [.commaSeparatedText, .plainText]
+            ) { result in
+                handleImport(result)
+            }
+            .alert(
+                "Import",
+                isPresented: Binding(
+                    get: { importMessage != nil },
+                    set: { if !$0 { importMessage = nil } }
+                )
+            ) {
+                Button("OK") {}
+            } message: {
+                Text(importMessage ?? "")
+            }
         }
+    }
+
+    // MARK: - Backup
+
+    private func beginExport() {
+        let connections = (try? modelContext.fetch(FetchDescriptor<Connection>())) ?? []
+        exportDocument = CSVDocument(text: CSVBackup.export(connections))
+        isExporting = true
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let summary = try CSVBackup.importCSV(text, into: modelContext)
+            importMessage = Self.importMessage(for: summary)
+        } catch {
+            importMessage = "Couldn't read that file. Make sure it's a CSV exported from Nook."
+        }
+    }
+
+    private static func exportFilename() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "Nook Backup \(formatter.string(from: .now))"
+    }
+
+    private static func importMessage(for summary: CSVBackup.ImportSummary) -> String {
+        var message: String
+        if summary.connectionsAdded == 0 && summary.momentsAdded == 0 {
+            message = "Nothing new — everything in that file is already here."
+        } else {
+            message = "Added \(summary.connectionsAdded) connection(s) and \(summary.momentsAdded) moment(s)."
+        }
+        if summary.rowsSkipped > 0 {
+            message += " Skipped \(summary.rowsSkipped) unreadable row(s)."
+        }
+        return message
     }
 
     @ViewBuilder
@@ -119,6 +199,27 @@ struct SettingsView: View {
                 }
             }
         )
+    }
+}
+
+/// Thin `FileDocument` wrapper so `fileExporter` can hand the CSV to Files,
+/// AirDrop, iCloud Drive — wherever the user points it.
+struct CSVDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.commaSeparatedText]
+
+    var text: String
+
+    init(text: String) {
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        let data = configuration.file.regularFileContents ?? Data()
+        text = String(decoding: data, as: UTF8.self)
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 

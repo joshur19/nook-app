@@ -620,4 +620,208 @@ struct NotificationSchedulerTests {
         )!
         #expect(NotificationScheduler.deliveryDate(for: overdue, now: lateNow) == tomorrowSlot)
     }
+
+    // MARK: Birthday delivery
+
+    @Test func birthdaySlotStaysInsideMorningWindowOnTheDay() throws {
+        let createdAt = Date(timeIntervalSinceReferenceDate: 123_456_789)
+        let now = calendar.startOfDay(for: .now)
+        var slots: Set<Date> = []
+
+        for offset in 1...30 {
+            let target = calendar.date(byAdding: .day, value: offset, to: now)!
+            let slot = try #require(NotificationScheduler.birthdayDeliveryDate(
+                for: target, createdAt: createdAt, now: now
+            ))
+            #expect(calendar.isDate(slot, inSameDayAs: target))
+            let hour = calendar.component(.hour, from: slot)
+            #expect(hour >= NotificationScheduler.birthdayWindowStartHour && hour < 12)
+            slots.insert(slot)
+        }
+
+        // The whole point of the fuzz: not every birthday fires at the same
+        // minute. 30 deterministic draws from a 240-minute window collapsing
+        // to one value would mean the seeding is broken.
+        let minutes = slots.map {
+            calendar.component(.hour, from: $0) * 60 + calendar.component(.minute, from: $0)
+        }
+        #expect(Set(minutes).count > 1)
+    }
+
+    @Test func birthdaySlotIsDeterministic() throws {
+        let createdAt = Date(timeIntervalSinceReferenceDate: 42)
+        let now = calendar.startOfDay(for: .now)
+        let target = calendar.date(byAdding: .day, value: 3, to: now)!
+
+        let first = NotificationScheduler.birthdayDeliveryDate(for: target, createdAt: createdAt, now: now)
+        let second = NotificationScheduler.birthdayDeliveryDate(for: target, createdAt: createdAt, now: now)
+        #expect(first != nil && first == second)
+    }
+
+    /// Regression: after the banner fired on the birthday itself, any later
+    /// refresh that day (opening the app, logging a moment) used to roll the
+    /// "today!" notification to the next morning — a day-late duplicate.
+    @Test func passedBirthdaySlotIsDroppedNotRolledForward() {
+        let createdAt = Date(timeIntervalSinceReferenceDate: 42)
+        let target = calendar.startOfDay(for: .now) // the birthday is today
+
+        // Refresh in the afternoon, after any possible slot in the window:
+        // nothing gets scheduled — never "tomorrow".
+        let afternoon = at(hour: 13, of: target)
+        #expect(NotificationScheduler.birthdayDeliveryDate(
+            for: target, createdAt: createdAt, now: afternoon
+        ) == nil)
+
+        // Refresh just after midnight on the day: the morning slot is still
+        // ahead, so it schedules normally.
+        let earlyMorning = calendar.date(bySettingHour: 0, minute: 30, second: 0, of: target)!
+        let slot = NotificationScheduler.birthdayDeliveryDate(
+            for: target, createdAt: createdAt, now: earlyMorning
+        )
+        #expect(slot != nil && calendar.isDate(slot!, inSameDayAs: target))
+    }
+}
+
+// MARK: - CSV backup
+
+@MainActor
+struct CSVBackupTests {
+
+    private let calendar = Calendar.current
+
+    /// Seeds the context with two connections — one fully loaded with two
+    /// moments (contents deliberately full of CSV-hostile characters), one
+    /// bare — and returns the exported CSV.
+    private func seedAndExport(into context: ModelContext) throws -> String {
+        let birthday = try #require(
+            calendar.date(from: DateComponents(year: 2000, month: 3, day: 14))
+        )
+        let maya = Connection(
+            name: "Maya \"M\", the 1st",
+            birthday: birthday,
+            circle: .inner,
+            partnerName: "Sam",
+            howWeMet: "book club,\nback row",
+            customFieldLabel: "Kids",
+            customFieldValue: "Two",
+            createdAt: Date(timeIntervalSinceReferenceDate: 700_000_000.123)
+        )
+        context.insert(maya)
+        context.insert(Moment(
+            date: Date(timeIntervalSinceReferenceDate: 710_000_000.456),
+            content: "Said \"see you soon\",\nthen left early.",
+            connection: maya
+        ))
+        context.insert(Moment(
+            date: Date(timeIntervalSinceReferenceDate: 720_000_000),
+            content: "Planned a trip",
+            followUpTopic: "How was Lisbon?",
+            followUpDate: Date(timeIntervalSinceReferenceDate: 730_000_000),
+            connection: maya
+        ))
+        let alex = Connection(
+            name: "Alex",
+            circle: .acquaintance,
+            createdAt: Date(timeIntervalSinceReferenceDate: 705_000_000)
+        )
+        context.insert(alex)
+        try context.save()
+
+        return CSVBackup.export([maya, alex])
+    }
+
+    @Test func exportRoundTripsThroughImport() throws {
+        var context = try TestStore.freshContext()
+        let csv = try seedAndExport(into: context)
+
+        // Import into an emptied store — the fresh-device restore case.
+        context = try TestStore.freshContext()
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary == CSVBackup.ImportSummary(
+            connectionsAdded: 2, momentsAdded: 2, rowsSkipped: 0
+        ))
+
+        let connections = try context.fetch(FetchDescriptor<Connection>())
+        let maya = try #require(connections.first { $0.circle == .inner })
+        let alex = try #require(connections.first { $0.circle == .acquaintance })
+
+        #expect(maya.name == "Maya \"M\", the 1st")
+        #expect(maya.partnerName == "Sam")
+        #expect(maya.howWeMet == "book club,\nback row")
+        #expect(maya.customFieldLabel == "Kids")
+        #expect(maya.customFieldValue == "Two")
+        let birthdayComponents = calendar.dateComponents(
+            [.month, .day], from: try #require(maya.birthday)
+        )
+        #expect(birthdayComponents.month == 3 && birthdayComponents.day == 14)
+
+        #expect(maya.moments.count == 2)
+        let withFollowUp = try #require(maya.moments.first { $0.followUpTopic != nil })
+        #expect(withFollowUp.followUpTopic == "How was Lisbon?")
+        #expect(withFollowUp.followUpDate != nil)
+        let messy = try #require(maya.moments.first { $0.followUpTopic == nil })
+        #expect(messy.content == "Said \"see you soon\",\nthen left early.")
+
+        #expect(alex.name == "Alex")
+        #expect(alex.moments.isEmpty)
+    }
+
+    /// Importing a backup into the store it came from must be a no-op —
+    /// merge by (name, created_at), moments deduped by (date, content).
+    @Test func reimportingIntoSameStoreAddsNothing() throws {
+        let context = try TestStore.freshContext()
+        let csv = try seedAndExport(into: context)
+
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary == CSVBackup.ImportSummary())
+        #expect(try context.fetch(FetchDescriptor<Connection>()).count == 2)
+        #expect(try context.fetch(FetchDescriptor<Moment>()).count == 2)
+    }
+
+    @Test func importingTwiceIsIdempotent() throws {
+        var context = try TestStore.freshContext()
+        let csv = try seedAndExport(into: context)
+
+        context = try TestStore.freshContext()
+        try CSVBackup.importCSV(csv, into: context)
+        let second = try CSVBackup.importCSV(csv, into: context)
+        #expect(second == CSVBackup.ImportSummary())
+    }
+
+    @Test func malformedRowsAreSkippedNotFatal() throws {
+        let context = try TestStore.freshContext()
+        let csv = CSVBackup.header.joined(separator: ",") + "\n"
+            + "Maya,inner,,,,,,,,,,\n"          // valid, minimal
+            + ",inner,,,,,,,,,,\n"              // no name
+            + "Alex,bestie,,,,,,,,,,\n"         // unknown circle
+            + "Sam,frequent\n"                  // wrong column count
+            + "\n"                              // blank line (ignored)
+
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary.connectionsAdded == 1)
+        #expect(summary.rowsSkipped == 3)
+        let saved = try context.fetch(FetchDescriptor<Connection>())
+        #expect(saved.map(\.name) == ["Maya"])
+    }
+
+    @Test func foreignFileIsRejected() throws {
+        let context = try TestStore.freshContext()
+        #expect(throws: CSVBackup.ImportError.self) {
+            try CSVBackup.importCSV("a,b,c\n1,2,3\n", into: context)
+        }
+    }
+
+    /// The follow-up invariant holds on import: a topic without a date (or
+    /// vice versa) comes in as a plain moment, not a half-filled follow-up.
+    @Test func incompleteFollowUpImportsAsPlainMoment() throws {
+        let context = try TestStore.freshContext()
+        let csv = CSVBackup.header.joined(separator: ",") + "\n"
+            + "Maya,inner,,,,,,,2026-01-05T10:00:00Z,Coffee,topic without a date,\n"
+
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary.momentsAdded == 1)
+        let moment = try #require(try context.fetch(FetchDescriptor<Moment>()).first)
+        #expect(moment.followUpTopic == nil)
+        #expect(moment.followUpDate == nil)
+    }
 }
