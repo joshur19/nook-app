@@ -42,7 +42,7 @@ struct NewConnectionSheet: View {
                     // the field reveals its value input.
                     TextField("Your own field, e.g. Kids (optional)", text: $customFieldLabel)
                     if !customFieldLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        TextField(customFieldLabel, text: $customFieldValue)
+                        TextField(customFieldLabel, text: $customFieldValue, axis: .vertical)
                     }
                 }
             }

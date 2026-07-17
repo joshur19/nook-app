@@ -535,6 +535,17 @@ struct CircleSettingsTests {
     @Test func labelFallsBackToDefaultWhenCleared() throws {
         let settings = CircleSettings(defaults: try isolatedDefaults())
         settings.innerLabel = "   "
+        #expect(settings.label(for: .inner) == "Everyday")
+    }
+
+    /// Any stored label is honored verbatim — including names that happen to
+    /// match old built-in defaults ("Inner"). Users may call circles whatever
+    /// they want; only an empty label falls back.
+    @Test func storedLabelsMatchingOldDefaultsAreHonored() throws {
+        let defaults = try isolatedDefaults()
+        defaults.set("Inner", forKey: "nook.circle.label.inner")
+
+        let settings = CircleSettings(defaults: defaults)
         #expect(settings.label(for: .inner) == "Inner")
     }
 
@@ -802,6 +813,29 @@ struct CSVBackupTests {
         #expect(summary.rowsSkipped == 3)
         let saved = try context.fetch(FetchDescriptor<Connection>())
         #expect(saved.map(\.name) == ["Maya"])
+    }
+
+    /// Backups exported before the circle rename (Inner/Frequent/Distant/
+    /// Acquaintance) must keep importing alongside the current names.
+    @Test func legacyCircleNamesStillImport() throws {
+        let context = try TestStore.freshContext()
+        let csv = CSVBackup.header.joined(separator: ",") + "\n"
+            + "Maya,acquaintance,,,,,,,,,,\n"    // pre-rename export
+            + "Alex,rarely,,,,,,,,,,\n"          // current export
+            + "Sam,distant,,,,,,,,,,\n"
+            + "Ana,3,,,,,,,,,,\n"                // raw value fallback
+
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary.connectionsAdded == 4)
+        #expect(summary.rowsSkipped == 0)
+        let circles = Dictionary(
+            uniqueKeysWithValues: try context.fetch(FetchDescriptor<Connection>())
+                .map { ($0.name, $0.circle) }
+        )
+        #expect(circles["Maya"] == .acquaintance)
+        #expect(circles["Alex"] == .acquaintance)
+        #expect(circles["Sam"] == .distant)
+        #expect(circles["Ana"] == .acquaintance)
     }
 
     @Test func foreignFileIsRejected() throws {

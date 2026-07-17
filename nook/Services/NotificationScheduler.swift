@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftData
 import UserNotifications
 import os
@@ -19,7 +20,19 @@ extension Notification.Name {
 /// Notifications are best-effort by design — iOS may throttle them and the
 /// user may decline permission. The app must stay fully useful without them,
 /// so refresh failures are logged, never surfaced as errors.
+@Observable
 final class NotificationScheduler {
+    /// Raised instead of the bare system permission dialog: ContentView binds
+    /// an alert to it that explains *why* Nook notifies (reminders are the
+    /// app's core function, not marketing) before the system prompt appears.
+    /// Because every ask funnels through `ensureAuthorization`, the explainer
+    /// precedes the prompt no matter which flow triggered it.
+    var isPermissionExplainerPresented = false
+    /// Guards against re-raising while the first explainer is still pending —
+    /// refresh runs on every save and scene change, and the status stays
+    /// `.notDetermined` until the user reaches the system prompt.
+    @ObservationIgnored private var explainerOffered = false
+
     static let identifierPrefix = "nook.reminder."
     /// iOS keeps at most 64 pending local notifications per app; stay under
     /// it and prefer the soonest reminders.
@@ -155,8 +168,22 @@ final class NotificationScheduler {
         return calendar.date(byAdding: .day, value: 1, to: todaysSlot) ?? todaysSlot
     }
 
+    /// Called when the explainer is dismissed: raises the system prompt — the
+    /// single real decision point — and on grant schedules right away instead
+    /// of waiting for the next refresh trigger. A denial is iOS's to remember;
+    /// the status leaves `.notDetermined` either way, so the explainer never
+    /// returns.
+    func requestPermission(context: ModelContext, settings: CircleSettings) async {
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+        guard granted else { return }
+        await refresh(context: context, settings: settings)
+    }
+
     /// Asks for permission only when there is actually something to say —
-    /// the gentle, context-appropriate ask from the spec.
+    /// the gentle, context-appropriate ask from the spec. And never the bare
+    /// system dialog: an undetermined status raises the in-app explainer
+    /// first; dismissing it runs the real request (`requestPermission`).
+    /// This refresh returns unscheduled either way.
     private func ensureAuthorization(askingIsWorthIt: Bool) async -> Bool {
         let settings = await center.notificationSettings()
         switch settings.authorizationStatus {
@@ -164,7 +191,11 @@ final class NotificationScheduler {
             return true
         case .notDetermined:
             guard askingIsWorthIt else { return false }
-            return (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            if !explainerOffered {
+                explainerOffered = true
+                isPermissionExplainerPresented = true
+            }
+            return false
         default:
             return false
         }

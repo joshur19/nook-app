@@ -68,14 +68,17 @@ final class CircleSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        innerLabel        = defaults.string(forKey: Keys.innerLabel)        ?? "Inner"
-        frequentLabel     = defaults.string(forKey: Keys.frequentLabel)     ?? "Frequent"
-        distantLabel      = defaults.string(forKey: Keys.distantLabel)      ?? "Distant"
-        acquaintanceLabel = defaults.string(forKey: Keys.acquaintanceLabel) ?? "Acquaintance"
-        innerColorHex        = defaults.string(forKey: Keys.innerColorHex)        ?? "#C36B4D"
+        innerLabel        = defaults.string(forKey: Keys.innerLabel)        ?? Circle.inner.displayName
+        frequentLabel     = defaults.string(forKey: Keys.frequentLabel)     ?? Circle.frequent.displayName
+        distantLabel      = defaults.string(forKey: Keys.distantLabel)      ?? Circle.distant.displayName
+        acquaintanceLabel = defaults.string(forKey: Keys.acquaintanceLabel) ?? Circle.acquaintance.displayName
+        // Defaults run warm → cool with the rhythm of contact (honey, sage,
+        // teal, dusty blue) — temperature, not verdict. No reds: terracotta on
+        // "Everyday" read as an avoidance signal.
+        innerColorHex        = defaults.string(forKey: Keys.innerColorHex)        ?? "#C9913D"
         frequentColorHex     = defaults.string(forKey: Keys.frequentColorHex)     ?? "#4A7C59"
-        distantColorHex      = defaults.string(forKey: Keys.distantColorHex)      ?? "#6B8EA8"
-        acquaintanceColorHex = defaults.string(forKey: Keys.acquaintanceColorHex) ?? "#A89070"
+        distantColorHex      = defaults.string(forKey: Keys.distantColorHex)      ?? "#4F8688"
+        acquaintanceColorHex = defaults.string(forKey: Keys.acquaintanceColorHex) ?? "#6B8EA8"
         innerIntervalDays        = Self.loadInterval(defaults, key: Keys.innerInterval,        fallback: Circle.inner.baseDaysBetweenHeartbeats)
         frequentIntervalDays     = Self.loadInterval(defaults, key: Keys.frequentInterval,     fallback: Circle.frequent.baseDaysBetweenHeartbeats)
         distantIntervalDays      = Self.loadInterval(defaults, key: Keys.distantInterval,      fallback: Circle.distant.baseDaysBetweenHeartbeats)

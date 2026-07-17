@@ -34,6 +34,7 @@ struct ContentView: View {
     }
 
     var body: some View {
+        @Bindable var scheduler = scheduler
         ZStack(alignment: .bottom) {
             // Global base — shows through any transparent system container backgrounds
             Color.nookCream.ignoresSafeArea()
@@ -82,6 +83,28 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .nookReminderInputsDidChange)) { _ in
             Task { await scheduler.refresh(context: modelContext, settings: circleSettings) }
+        }
+        // The why-notifications explainer, shown before the system permission
+        // dialog ever appears (see NotificationScheduler.ensureAuthorization).
+        // Purely informational — one button, no choice: the iOS prompt that
+        // follows is the single decision point, so declining is one honest
+        // "Don't Allow" (which iOS remembers, and which puts Nook in iOS
+        // Settings → Notifications for a later change of heart). Attached here
+        // at the root so it covers every flow that can trigger the ask —
+        // first saved connection, CSV import, launch with data.
+        .alert(
+            "Why Nook notifies",
+            isPresented: $scheduler.isPermissionExplainerPresented
+        ) {
+            Button("Continue") {
+                Task {
+                    await scheduler.requestPermission(
+                        context: modelContext, settings: circleSettings
+                    )
+                }
+            }
+        } message: {
+            Text("Nook works by reminding you to reach out — a quiet nudge when it's been a while, follow-ups you planned, birthdays. These notifications are the app's whole purpose. Everything stays on your device; no marketing, ever.\n\niOS will ask for your decision next.")
         }
     }
 }

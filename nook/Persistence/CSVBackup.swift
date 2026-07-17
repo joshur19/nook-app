@@ -260,11 +260,22 @@ enum CSVBackup {
         return calendar.date(from: DateComponents(year: 2000, month: month, day: day))
     }
 
+    /// Circle names exported before the July 2026 rename (Inner/Frequent/
+    /// Distant/Acquaintance → Everyday/Often/Sometimes/Rarely) must keep
+    /// importing, so old backups never rot.
+    private static let legacyCircleNames: [String: Circle] = [
+        "inner": .inner,
+        "frequent": .frequent,
+        "distant": .distant,
+        "acquaintance": .acquaintance,
+    ]
+
     private static func parseCircle(_ raw: String) -> Circle? {
         let value = raw.trimmingCharacters(in: .whitespaces).lowercased()
         if let match = Circle.allCases.first(where: { $0.displayName.lowercased() == value }) {
             return match
         }
+        if let legacy = legacyCircleNames[value] { return legacy }
         if let rawValue = Int(value) { return Circle(rawValue: rawValue) }
         return nil
     }

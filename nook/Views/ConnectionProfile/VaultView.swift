@@ -110,9 +110,11 @@ struct VaultView: View {
 
     /// The user-defined row: same layout as `infoRow`, but the label itself is
     /// editable, so each connection can carry one detail Nook didn't predict
-    /// ("Kids", "Allergies", "Favorite tea", …).
+    /// ("Kids", "Allergies", "Favorite tea", …). Unlike the fixed vault rows,
+    /// the value grows vertically — it's the one place for free-form detail
+    /// ("Mia (Mar 12), Tom (Aug 3)"), so a single line would cramp it.
     private var customFieldRow: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             TextField(
                 "Add a field",
                 text: Binding(
@@ -130,7 +132,8 @@ struct VaultView: View {
                     text: Binding(
                         get: { connection.customFieldValue ?? "" },
                         set: { connection.customFieldValue = $0.isEmpty ? nil : $0 }
-                    )
+                    ),
+                    axis: .vertical
                 )
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)

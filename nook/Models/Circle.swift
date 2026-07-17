@@ -8,12 +8,14 @@ enum Circle: Int, Codable, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
+    /// Names describe the rhythm of contact, never the worth of the person —
+    /// "Rarely" contains no verdict, "Acquaintance" did.
     var displayName: String {
         switch self {
-        case .inner: return "Inner"
-        case .frequent: return "Frequent"
-        case .distant: return "Distant"
-        case .acquaintance: return "Acquaintance"
+        case .inner: return "Everyday"
+        case .frequent: return "Often"
+        case .distant: return "Sometimes"
+        case .acquaintance: return "Rarely"
         }
     }
 
