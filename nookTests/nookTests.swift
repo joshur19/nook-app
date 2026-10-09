@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import SwiftData
 import SwiftUI
+import UserNotifications
 @testable import nook
 
 // MARK: - Helpers
@@ -208,9 +209,14 @@ struct RhythmEngineTests {
     private let now = Date(timeIntervalSince1970: 1_750_000_000)
 
     private func makeEngine(
-        intervalDays: @escaping (nook.Circle) -> Int? = { $0.baseDaysBetweenHeartbeats }
+        intervalDays: @escaping (nook.Circle) -> Int? = { $0.baseDaysBetweenHeartbeats },
+        history: NudgeHistory? = nil
     ) -> RhythmEngine {
-        RhythmEngine(dateProvider: FixedDateProvider(now: now), intervalDays: intervalDays)
+        RhythmEngine(
+            dateProvider: FixedDateProvider(now: now),
+            intervalDays: intervalDays,
+            nudgeHistory: { _ in history }
+        )
     }
 
     /// Asserts `date` lands within `base ± 3` days of `anchor`.
@@ -319,6 +325,29 @@ struct RhythmEngineTests {
         #expect(reminder.date == followUpDate)
         #expect(reminder.title == "Follow up with Maya")
         #expect(reminder.message == "the move")
+        // The heartbeat due after the follow-up is redundant, not scheduled.
+        #expect(makeEngine().reminders(for: connection, from: now).map(\.type) == [.milestone])
+    }
+
+    /// Regression: an overdue heartbeat used to outrank every future
+    /// follow-up, so a planned follow-up never got its banner.
+    @Test func overdueHeartbeatNoLongerHidesAFollowUp() throws {
+        let context = try TestStore.freshContext()
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: now.addingTimeInterval(-days(60)))
+        context.insert(connection)
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(59)),
+            content: "Caught up",
+            followUpTopic: "the move",
+            followUpDate: now.addingTimeInterval(days(3)),
+            connection: connection
+        ))
+        try context.save()
+
+        let types = makeEngine().reminders(for: connection, from: now).map(\.type)
+        #expect(types.contains(.milestone))
+        // Due (overdue → today) before the follow-up's day, so it stays too.
+        #expect(types.contains(.heartbeat))
     }
 
     @Test func heartbeatWinsWhenMilestoneFallsAfterIt() throws {
@@ -383,6 +412,119 @@ struct RhythmEngineTests {
         #expect(engine.nextMilestone(for: connection) == nil)
         let reminder = try #require(engine.nextReminder(for: connection))
         #expect(reminder.type == .heartbeat)
+    }
+
+    // MARK: Re-nudges (delivered but unanswered heartbeats)
+
+    @Test func renudgeIntervalIsHalfTheCadenceCappedAtThirtyDays() {
+        #expect(RhythmEngine.renudgeDays(forCadence: 30) == 15)
+        #expect(RhythmEngine.renudgeDays(forCadence: 90) == 30)
+        #expect(RhythmEngine.renudgeDays(forCadence: 365) == 30)
+        #expect(RhythmEngine.renudgeDays(forCadence: 7) == 3)
+        #expect(RhythmEngine.renudgeDays(forCadence: 1) == 1)
+    }
+
+    /// Regression for the daily deluge: an overdue heartbeat that already
+    /// fired used to stay overdue and be re-sent every morning.
+    @Test func deliveredOverdueHeartbeatWaitsBeforeComingBack() throws {
+        let connection = Connection(name: "Alex", circle: .frequent, createdAt: now.addingTimeInterval(-days(60)))
+        let nudged = now.addingTimeInterval(-days(1))
+
+        let next = try #require(
+            makeEngine(history: NudgeHistory(lastNudgeAt: nudged)).nextHeartbeat(for: connection, from: now)
+        )
+        #expect(next == Calendar.current.date(byAdding: .day, value: 15, to: nudged))
+    }
+
+    @Test func renudgeNeverPrecedesTheRegularTarget() throws {
+        // A birthday banner shortly after the last interaction counts as a
+        // nudge, but the regular 90-day cadence is still far off: it wins.
+        let created = now.addingTimeInterval(-days(10))
+        let connection = Connection(name: "Alex", circle: .distant, createdAt: created)
+        let regular = try #require(makeEngine().nextHeartbeat(for: connection, from: now))
+
+        let engine = makeEngine(history: NudgeHistory(lastNudgeAt: now.addingTimeInterval(-days(9))))
+        #expect(engine.nextHeartbeat(for: connection, from: now) == regular)
+    }
+
+    @Test func interactionAfterNudgeRestoresTheRegularRhythm() throws {
+        let context = try TestStore.freshContext()
+        let connection = Connection(name: "Alex", circle: .frequent, createdAt: now.addingTimeInterval(-days(60)))
+        context.insert(connection)
+        context.insert(Moment(date: now, content: "Coffee", connection: connection))
+        try context.save()
+
+        // The nudge predates the logged moment, so it no longer matters.
+        let engine = makeEngine(history: NudgeHistory(lastNudgeAt: now.addingTimeInterval(-days(2))))
+        try expectWithinFuzzWindow(engine.nextHeartbeat(for: connection, from: now), base: 30, of: now)
+    }
+
+    /// Regression: `followUpDate` carries the time of day the moment was
+    /// written. A follow-up due earlier today must still count all day, or a
+    /// refresh after that time silently dropped its banner.
+    @Test func followUpEarlierTodayStillCounts() throws {
+        let context = try TestStore.freshContext()
+        let connection = Connection(name: "Maya", circle: .inner, createdAt: now.addingTimeInterval(-days(10)))
+        context.insert(connection)
+        let followUp = Calendar.current.startOfDay(for: now).addingTimeInterval(60)
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(3)),
+            content: "Lunch",
+            followUpTopic: "the exam",
+            followUpDate: followUp,
+            connection: connection
+        ))
+        try context.save()
+
+        let reminder = try #require(makeEngine().nextReminder(for: connection, from: now))
+        #expect(reminder.type == .milestone)
+        #expect(reminder.date == followUp)
+    }
+
+    // MARK: Heartbeat phrasing
+
+    @Test func heartbeatPhrasingRotatesAmongTheChosenVariants() throws {
+        let allowed = (0..<RhythmEngine.heartbeatMessageCount).map {
+            RhythmEngine.heartbeatMessage(variant: $0, name: "Maya")
+        }
+        #expect(Set(allowed) == [
+            "It might be a nice time to reach out to Maya.",
+            "Maya might be glad to hear from you.",
+            "A small message might make Maya's day.",
+        ])
+
+        var seen: Set<Int> = []
+        for i in 0..<40 {
+            let connection = Connection(
+                name: "Maya", circle: .frequent, createdAt: now.addingTimeInterval(-Double(i) * 3_600)
+            )
+            let reminder = try #require(makeEngine().nextReminder(for: connection, from: now))
+            let variant = try #require(reminder.messageVariant)
+            #expect(reminder.title == "Nook")
+            #expect(reminder.message == RhythmEngine.heartbeatMessage(variant: variant, name: "Maya"))
+            // Same inputs, same words — across recomputations and launches.
+            #expect(makeEngine().nextReminder(for: connection, from: now) == reminder)
+            seen.insert(variant)
+        }
+        #expect(seen.count > 1)
+    }
+
+    @Test func heartbeatPhrasingNeverRepeatsThePreviousOne() throws {
+        for i in 0..<20 {
+            let created = now.addingTimeInterval(-days(60) + Double(i) * 3_600)
+            let connection = Connection(name: "Maya", circle: .frequent, createdAt: created)
+            let unconstrained = try #require(makeEngine().nextReminder(for: connection, from: now)?.messageVariant)
+
+            // Same target date (the nudge predates the anchor), but that exact
+            // phrasing was the last one delivered: a different one is used.
+            let history = NudgeHistory(
+                lastNudgeAt: created.addingTimeInterval(-days(1)), lastHeartbeatVariant: unconstrained
+            )
+            let constrained = try #require(
+                makeEngine(history: history).nextReminder(for: connection, from: now)?.messageVariant
+            )
+            #expect(constrained != unconstrained)
+        }
     }
 
     // MARK: Birthdays
@@ -606,30 +748,233 @@ struct NotificationSchedulerTests {
         calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
     }
 
-    @Test func futureTargetDeliversMidMorningOnTargetDay() {
-        let now = Date.now
-        let target = now.addingTimeInterval(days(5))
-        let delivery = NotificationScheduler.deliveryDate(for: target, now: now)
-        #expect(delivery == at(hour: NotificationScheduler.deliveryHour, of: target))
+    /// 07:00 on a fixed day — before both delivery windows open.
+    private var morning: Date {
+        at(hour: 7, of: Date(timeIntervalSince1970: 1_750_000_000))
     }
 
-    @Test func overdueTargetDeliversAtNextSlot() {
-        let overdue = Date.now.addingTimeInterval(-days(10))
+    private func day(_ offset: Int, from date: Date) -> Date {
+        calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: date))!
+    }
 
-        // Before today's slot: fires today at the delivery hour.
-        let earlyNow = at(hour: NotificationScheduler.deliveryHour - 2, of: .now)
-        #expect(
-            NotificationScheduler.deliveryDate(for: overdue, now: earlyNow)
-                == at(hour: NotificationScheduler.deliveryHour, of: earlyNow)
+    /// `count` Often-circle connections added 60 days before `now` and never
+    /// logged since — all overdue, the setup behind the daily deluge.
+    private func overdueConnections(_ count: Int, before now: Date) -> [Connection] {
+        (0..<count).map { i in
+            Connection(
+                name: "Friend \(i)",
+                circle: .frequent,
+                createdAt: now.addingTimeInterval(-days(60) + Double(i) * 60)
+            )
+        }
+    }
+
+    // MARK: Planning
+
+    @Test func overdueHeartbeatsGetOneDayEach() {
+        let now = morning
+        let plan = NotificationScheduler.plan(for: overdueConnections(6, before: now), history: [:], now: now)
+
+        #expect(plan.count == 6)
+        let days = plan.map { calendar.startOfDay(for: $0.fireDate) }
+        #expect(Set(days).count == 6)
+        // The most overdue goes today, the rest on the following days.
+        #expect(days.min() == day(0, from: now))
+        #expect(days.max() == day(5, from: now))
+    }
+
+    @Test func nudgeSlotsStayInsideTheDaytimeWindowAndVary() {
+        let target = day(0, from: morning)
+        var minutes: Set<Int> = []
+        for i in 0..<40 {
+            let createdAt = Date(timeIntervalSinceReferenceDate: Double(i) * 1_234.5)
+            let slot = NotificationScheduler.nudgeDeliveryDate(on: target, createdAt: createdAt)
+            #expect(calendar.isDate(slot, inSameDayAs: target))
+            let minute = calendar.component(.hour, from: slot) * 60 + calendar.component(.minute, from: slot)
+            #expect(minute >= 9 * 60 + 30 && minute < 19 * 60)
+            #expect(slot == NotificationScheduler.nudgeDeliveryDate(on: target, createdAt: createdAt))
+            minutes.insert(minute)
+        }
+        // Never on the dot: 40 draws collapsing to one minute means broken seeding.
+        #expect(minutes.count > 1)
+    }
+
+    @Test func passedSlotMovesTodaysHeartbeatToTomorrow() throws {
+        let evening = at(hour: 20, of: morning)
+        let plan = NotificationScheduler.plan(for: overdueConnections(1, before: evening), history: [:], now: evening)
+        let heartbeat = try #require(plan.first)
+        #expect(calendar.isDate(heartbeat.fireDate, inSameDayAs: day(1, from: evening)))
+    }
+
+    @Test func heartbeatSkipsADayWithSomeonesBirthday() throws {
+        let now = morning
+        let birthdayPerson = Connection(
+            name: "Maya", birthday: now, circle: .inner, createdAt: now.addingTimeInterval(-days(5))
+        )
+        let plan = NotificationScheduler.plan(
+            for: overdueConnections(1, before: now) + [birthdayPerson], history: [:], now: now
         )
 
-        // After today's slot: rolls over to tomorrow.
-        let lateNow = at(hour: NotificationScheduler.deliveryHour + 2, of: .now)
-        let tomorrowSlot = calendar.date(
-            byAdding: .day, value: 1,
-            to: at(hour: NotificationScheduler.deliveryHour, of: lateNow)
-        )!
-        #expect(NotificationScheduler.deliveryDate(for: overdue, now: lateNow) == tomorrowSlot)
+        let birthday = try #require(plan.first { $0.reminder.type == .birthday })
+        let heartbeat = try #require(plan.first { $0.reminder.type == .heartbeat })
+        #expect(calendar.isDate(birthday.fireDate, inSameDayAs: now))
+        #expect(calendar.isDate(heartbeat.fireDate, inSameDayAs: day(1, from: now)))
+    }
+
+    @Test func birthdaysOnTheSameDayBothFire() {
+        let now = morning
+        let maya = Connection(name: "Maya", birthday: now, circle: .inner, createdAt: now.addingTimeInterval(-days(5)))
+        let alex = Connection(name: "Alex", birthday: now, circle: .inner, createdAt: now.addingTimeInterval(-days(6)))
+
+        let plan = NotificationScheduler.plan(for: [maya, alex], history: [:], now: now)
+        #expect(plan.filter { $0.reminder.type == .birthday && calendar.isDate($0.fireDate, inSameDayAs: now) }.count == 2)
+    }
+
+    @Test func heartbeatSkipsADayWithAFollowUp() throws {
+        let context = try TestStore.freshContext()
+        let now = morning
+        let overdue = overdueConnections(1, before: now)[0]
+        let maya = Connection(name: "Maya", circle: .inner, createdAt: now.addingTimeInterval(-days(5)))
+        context.insert(overdue)
+        context.insert(maya)
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(2)),
+            content: "Lunch",
+            followUpTopic: "the exam",
+            followUpDate: now,
+            connection: maya
+        ))
+        try context.save()
+
+        let plan = NotificationScheduler.plan(for: [overdue, maya], history: [:], now: now)
+        let milestone = try #require(plan.first { $0.reminder.type == .milestone })
+        let heartbeat = try #require(plan.first { $0.reminder.type == .heartbeat })
+        #expect(calendar.isDate(milestone.fireDate, inSameDayAs: now))
+        #expect(calendar.isDate(heartbeat.fireDate, inSameDayAs: day(1, from: now)))
+    }
+
+    /// Regression: a follow-up written at 06:59 a week ago used to drop out
+    /// of the schedule at 06:59 on its day (before its 10:00 banner), and one
+    /// written later in the day was re-rolled to the next morning after firing.
+    @Test func followUpFiresOnceOnItsDay() throws {
+        let context = try TestStore.freshContext()
+        let now = morning
+        let maya = Connection(name: "Maya", circle: .inner, createdAt: now.addingTimeInterval(-days(10)))
+        context.insert(maya)
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(7)),
+            content: "Lunch",
+            followUpTopic: "the exam",
+            followUpDate: now.addingTimeInterval(-60),
+            connection: maya
+        ))
+        try context.save()
+
+        let slot = try #require(NotificationScheduler.plan(for: [maya], history: [:], now: now).first)
+        #expect(slot.reminder.type == .milestone)
+        #expect(calendar.isDate(slot.fireDate, inSameDayAs: now))
+
+        // Refreshing after it fired schedules nothing — not "tomorrow".
+        let evening = at(hour: 20, of: now)
+        #expect(NotificationScheduler.plan(for: [maya], history: [:], now: evening).isEmpty)
+    }
+
+    @Test func budgetNeverPushesAHeartbeatOntoItsOwnFollowUp() throws {
+        let context = try TestStore.freshContext()
+        let now = morning
+        let friends = overdueConnections(2, before: now)
+        friends.forEach(context.insert)
+        // The less overdue friend has a follow-up tomorrow. The budget gives
+        // today to the more overdue one, which would push this heartbeat onto
+        // the follow-up — so it's dropped and the follow-up speaks instead.
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(50)),
+            content: "Lunch",
+            followUpTopic: "the exam",
+            followUpDate: day(1, from: now).addingTimeInterval(3_600),
+            connection: friends[1]
+        ))
+        try context.save()
+
+        let plan = NotificationScheduler.plan(for: friends, history: [:], now: now)
+        #expect(plan.map(\.reminder.type) == [.heartbeat, .milestone])
+        #expect(plan[0].connectionKey == friends[0].reminderKey)
+        #expect(plan[1].connectionKey == friends[1].reminderKey)
+        #expect(calendar.isDate(plan[1].fireDate, inSameDayAs: day(1, from: now)))
+    }
+
+    @Test func nudgeDeliveredEarlierTodayUsesTodayUp() throws {
+        let now = morning
+        let history = ["someone-else": NudgeHistory(lastNudgeAt: now.addingTimeInterval(-60))]
+        let plan = NotificationScheduler.plan(for: overdueConnections(1, before: now), history: history, now: now)
+        let heartbeat = try #require(plan.first)
+        #expect(calendar.isDate(heartbeat.fireDate, inSameDayAs: day(1, from: now)))
+    }
+
+    @Test func identifiersAreStablePerConnectionAndType() {
+        let createdAt = Date(timeIntervalSinceReferenceDate: 42)
+        let maya = Connection(name: "Maya", circle: .frequent, createdAt: createdAt)
+        let renamed = Connection(name: "Maya R.", circle: .distant, createdAt: createdAt)
+
+        let id = NotificationScheduler.identifier(for: maya, type: .heartbeat)
+        #expect(id.hasPrefix(NotificationScheduler.identifierPrefix))
+        #expect(id == NotificationScheduler.identifier(for: renamed, type: .heartbeat))
+        #expect(id != NotificationScheduler.identifier(for: maya, type: .birthday))
+    }
+
+    // MARK: Refresh (end-to-end against a fake notification center)
+
+    /// Regression: the launch `.task` refresh and the scene-activation refresh
+    /// overlapped, both cleared the queue before either added, and both added
+    /// their full set — the same name twice in one day.
+    @Test func overlappingRefreshesNeitherDuplicateNorPileUp() async {
+        let center = FakeNotificationCenter()
+        let defaults = makeIsolatedDefaults()
+        let scheduler = NotificationScheduler(center: center, defaults: defaults)
+        let settings = CircleSettings(defaults: defaults)
+        let now = morning
+        let connections = overdueConnections(4, before: now)
+
+        let refreshes = (0..<3).map { _ in
+            Task { await scheduler.refresh(settings: settings, now: now) { connections } }
+        }
+        for refresh in refreshes { await refresh.value }
+
+        #expect(center.pending.count == 4)
+        // One refresh ran; the two that arrived mid-flight coalesced into a
+        // single follow-up pass instead of interleaving.
+        #expect(center.pendingReads == 2)
+    }
+
+    /// Regression for the daily deluge, end to end: after a heartbeat fires,
+    /// the next morning's refresh neither re-sends it nor bunches the rest.
+    @Test func deliveredHeartbeatDoesNotComeBackTheNextDay() async throws {
+        let center = FakeNotificationCenter()
+        let defaults = makeIsolatedDefaults()
+        let scheduler = NotificationScheduler(center: center, defaults: defaults)
+        let settings = CircleSettings(defaults: defaults)
+        let day0 = morning
+        let connections = overdueConnections(6, before: day0)
+
+        await scheduler.refresh(settings: settings, now: day0) { connections }
+        #expect(center.pending.count == 6)
+
+        let fired = center.deliver(through: at(hour: 23, of: day0))
+        #expect(fired.count == 1)
+        let delivered = try #require(fired.first)
+
+        let day1 = at(hour: 7, of: day(1, from: day0))
+        await scheduler.refresh(settings: settings, now: day1) { connections }
+
+        #expect(center.pending.count == 6)
+        let days = center.pending.values.compactMap(FakeNotificationCenter.fireDate).map { calendar.startOfDay(for: $0) }
+        #expect(Set(days).count == days.count)
+
+        // Often → re-nudge after 15 days, in different words.
+        let comeback = try #require(center.pending[delivered.identifier])
+        let comebackDate = try #require(FakeNotificationCenter.fireDate(of: comeback))
+        #expect(comebackDate >= day(15, from: day0))
+        #expect(comeback.content.body != delivered.content.body)
     }
 
     // MARK: Birthday delivery
@@ -690,6 +1035,115 @@ struct NotificationSchedulerTests {
             for: target, createdAt: createdAt, now: earlyMorning
         )
         #expect(slot != nil && calendar.isDate(slot!, inSameDayAs: target))
+    }
+}
+
+// MARK: - Notification ledger
+
+@MainActor
+struct NotificationLedgerTests {
+
+    private let now = Date(timeIntervalSince1970: 1_750_000_000)
+
+    @Test func passedRequestsThatLeftTheQueueCountAsDelivered() {
+        var ledger = NotificationLedger()
+        ledger.scheduled = [
+            "fired": .init(connectionKey: "a", type: .heartbeat, fireDate: now - 3_600, messageVariant: 2),
+            "upcoming": .init(connectionKey: "b", type: .heartbeat, fireDate: now + 3_600, messageVariant: 0),
+        ]
+
+        ledger.recordDeliveries(pending: ["upcoming"], now: now)
+
+        #expect(ledger.history["a"] == NudgeHistory(lastNudgeAt: now - 3_600, lastHeartbeatVariant: 2))
+        #expect(ledger.history["b"] == nil)
+        #expect(Set(ledger.scheduled.keys) == ["upcoming"])
+    }
+
+    @Test func birthdayDeliveryCountsAsANudgeButKeepsHeartbeatPhrasing() {
+        var ledger = NotificationLedger()
+        ledger.history["a"] = NudgeHistory(lastNudgeAt: now - days(20), lastHeartbeatVariant: 1)
+        ledger.scheduled["birthday"] = .init(connectionKey: "a", type: .birthday, fireDate: now - 60, messageVariant: nil)
+
+        ledger.recordDeliveries(pending: [], now: now)
+
+        #expect(ledger.history["a"] == NudgeHistory(lastNudgeAt: now - 60, lastHeartbeatVariant: 1))
+    }
+
+    @Test func pruningForgetsDeletedConnections() {
+        var ledger = NotificationLedger()
+        ledger.history = ["kept": NudgeHistory(lastNudgeAt: now), "deleted": NudgeHistory(lastNudgeAt: now)]
+        ledger.pruneHistory(keeping: ["kept"])
+        #expect(Set(ledger.history.keys) == ["kept"])
+    }
+
+    @Test func persistsAcrossLaunches() {
+        let defaults = makeIsolatedDefaults()
+        #expect(NotificationLedger.load(from: defaults) == NotificationLedger())
+
+        var ledger = NotificationLedger()
+        ledger.scheduled["x"] = .init(connectionKey: "a", type: .milestone, fireDate: now, messageVariant: nil)
+        ledger.history["a"] = NudgeHistory(lastNudgeAt: now - 60, lastHeartbeatVariant: 0)
+        ledger.save(to: defaults)
+
+        #expect(NotificationLedger.load(from: defaults) == ledger)
+    }
+}
+
+/// An isolated, empty `UserDefaults` suite.
+private func makeIsolatedDefaults() -> UserDefaults {
+    let suiteName = "nook-tests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defaults.removePersistentDomain(forName: suiteName)
+    return defaults
+}
+
+/// In-memory stand-in for `UNUserNotificationCenter`. Requests are keyed by
+/// identifier like the real queue (re-adding replaces), and every async call
+/// yields, so overlapping refreshes interleave the way they can on device.
+@MainActor
+private final class FakeNotificationCenter: NotificationCenterClient {
+    var status: UNAuthorizationStatus = .authorized
+    private(set) var pending: [String: UNNotificationRequest] = [:]
+    private(set) var pendingReads = 0
+
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        await Task.yield()
+        return status
+    }
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        true
+    }
+
+    func pendingRequestIdentifiers() async -> [String] {
+        pendingReads += 1
+        await Task.yield()
+        return Array(pending.keys)
+    }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        await Task.yield()
+        pending[request.identifier] = request
+    }
+
+    func removePendingRequests(withIdentifiers identifiers: [String]) {
+        for identifier in identifiers {
+            pending[identifier] = nil
+        }
+    }
+
+    static func fireDate(of request: UNNotificationRequest) -> Date? {
+        (request.trigger as? UNCalendarNotificationTrigger)
+            .flatMap { Calendar.current.date(from: $0.dateComponents) }
+    }
+
+    /// Plays iOS: everything due by `date` fires and leaves the queue.
+    func deliver(through date: Date) -> [UNNotificationRequest] {
+        let due = pending.values.filter { (Self.fireDate(of: $0) ?? .distantFuture) <= date }
+        for request in due {
+            pending[request.identifier] = nil
+        }
+        return due
     }
 }
 

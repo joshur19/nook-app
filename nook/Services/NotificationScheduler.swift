@@ -10,12 +10,66 @@ extension Notification.Name {
     static let nookReminderInputsDidChange = Notification.Name("nook.reminderInputsDidChange")
 }
 
+extension Connection {
+    /// Stable per-connection key for notification identifiers and the
+    /// delivery ledger: the raw bit pattern of `createdAt`, which never
+    /// changes after creation (unlike the name) and exists before the first
+    /// save (unlike a permanent `persistentModelID`). Device-local by nature —
+    /// the ledger it indexes doesn't travel with CSV backups.
+    var reminderKey: String {
+        String(createdAt.timeIntervalSinceReferenceDate.bitPattern, radix: 16)
+    }
+}
+
+/// The slice of `UNUserNotificationCenter` the scheduler uses — a seam so
+/// tests can drive `refresh` end-to-end against an in-memory fake.
+protocol NotificationCenterClient {
+    func authorizationStatus() async -> UNAuthorizationStatus
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
+    func pendingRequestIdentifiers() async -> [String]
+    func add(_ request: UNNotificationRequest) async throws
+    func removePendingRequests(withIdentifiers identifiers: [String])
+}
+
+struct SystemNotificationCenter: NotificationCenterClient {
+    private var center: UNUserNotificationCenter { .current() }
+
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        await center.notificationSettings().authorizationStatus
+    }
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        try await center.requestAuthorization(options: options)
+    }
+
+    func pendingRequestIdentifiers() async -> [String] {
+        await center.pendingNotificationRequests().map(\.identifier)
+    }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        try await center.add(request)
+    }
+
+    func removePendingRequests(withIdentifiers identifiers: [String]) {
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+}
+
 /// Translates `RhythmEngine` output into local notifications. The single
 /// funnel for all scheduling — entirely local, no external services.
 ///
 /// `refresh` is idempotent: it clears every pending Nook request and
 /// re-schedules from scratch. Because the engine's dates are deterministic,
-/// refreshing without data changes reproduces the same schedule.
+/// refreshing without data changes reproduces the same schedule. Requests
+/// carry stable identifiers (connection + type), and refreshes never overlap
+/// — overlapping refreshes once both cleared the queue before either added,
+/// then both added their full set (the same name twice in one day).
+///
+/// Delivery rules: birthdays and follow-ups fire on their own day; check-in
+/// heartbeats are budgeted to **one per day**, never on a day that already
+/// has a birthday, follow-up or delivered nudge. A delivery ledger
+/// (`NotificationLedger`) records what fired, so an ignored heartbeat waits
+/// before coming back instead of repeating daily.
 ///
 /// Notifications are best-effort by design — iOS may throttle them and the
 /// user may decline permission. The app must stay fully useful without them,
@@ -32,116 +86,265 @@ final class NotificationScheduler {
     /// refresh runs on every save and scene change, and the status stays
     /// `.notDetermined` until the user reaches the system prompt.
     @ObservationIgnored private var explainerOffered = false
+    /// Refresh serialization: a request arriving mid-refresh only flags that
+    /// another pass is needed, and the running refresh loops once more.
+    @ObservationIgnored private var isRefreshing = false
+    @ObservationIgnored private var needsAnotherRefresh = false
 
     static let identifierPrefix = "nook.reminder."
     /// iOS keeps at most 64 pending local notifications per app; stay under
     /// it and prefer the soonest reminders.
     static let maxScheduled = 60
-    /// Heartbeats and milestones fire mid-morning — a humane hour for
-    /// "reach out" nudges.
-    static let deliveryHour = 10
+    /// Heartbeats and follow-ups land at a minute derived per (connection,
+    /// day) inside 09:30–18:59, weekends included — varied, never on the dot,
+    /// so Nook doesn't become a clock.
+    static let nudgeWindowStartMinute = 9 * 60 + 30
+    static let nudgeWindowMinutes = 19 * 60 - nudgeWindowStartMinute
     /// Birthday banners land somewhere in the 8:00–11:59 morning window
     /// instead of a fixed hour — a minute derived per (connection, year), so
     /// the time varies without feeling scheduled.
     static let birthdayWindowStartHour = 8
     static let birthdayWindowMinutes = 4 * 60
 
+    /// Decorrelates the nudge-window draw from the birthday draw, which is
+    /// seeded from the same (createdAt, day) pair.
+    private static let nudgeSlotSalt: UInt64 = 0x6E75_6467_6573_6C6F
+
     private static let logger = Logger(subsystem: "com.joshuarueck.nook", category: "notifications")
 
-    private let center = UNUserNotificationCenter.current()
+    private let center: any NotificationCenterClient
+    /// Where the delivery ledger lives; injectable so tests stay isolated.
+    private let defaults: UserDefaults
+
+    init(
+        center: any NotificationCenterClient = SystemNotificationCenter(),
+        defaults: UserDefaults = .standard
+    ) {
+        self.center = center
+        self.defaults = defaults
+    }
+
+    /// One notification the scheduler intends to hand to iOS.
+    struct PlannedNotification: Equatable {
+        var identifier: String
+        var connectionKey: String
+        var fireDate: Date
+        var reminder: Reminder
+    }
+
+    // MARK: - Refresh
 
     /// Fetches the current connections and rewrites the pending queue.
     /// Fetching here (not taking a `@Query` snapshot) guarantees the schedule
     /// reflects the save that triggered the refresh.
-    func refresh(context: ModelContext, settings: CircleSettings, now: Date = .now) async {
-        let connections = (try? context.fetch(FetchDescriptor<Connection>())) ?? []
-        await refresh(connections: connections, settings: settings, now: now)
+    func refresh(context: ModelContext, settings: CircleSettings, now: Date? = nil) async {
+        await refresh(settings: settings, now: now) {
+            (try? context.fetch(FetchDescriptor<Connection>())) ?? []
+        }
     }
 
-    /// Recomputes every connection's next reminder and rewrites the pending
-    /// notification queue to match.
-    func refresh(connections: [Connection], settings: CircleSettings, now: Date = .now) async {
-        let engine = RhythmEngine(intervalDays: { settings.heartbeatDays(for: $0) })
-        // Soonest-first before capping: when candidates exceed the iOS pending
-        // limit, the near-term reminders survive and the far-out ones drop —
-        // they'll be re-added by a later refresh as the horizon rolls forward.
-        let reminders = connections
-            .flatMap { connection in
-                engine.reminders(for: connection, from: now).compactMap { reminder in
-                    Self.fireDate(for: reminder, createdAt: connection.createdAt, now: now)
-                        .map { (fireDate: $0, reminder: reminder) }
-                }
-            }
-            .sorted { $0.fireDate < $1.fireDate }
-            .prefix(Self.maxScheduled)
+    /// Serialized and coalesced: launch, scene changes and saves fire in
+    /// bursts, so a request arriving while a refresh is running returns at
+    /// once and the running refresh does one more pass afterwards (with a
+    /// fresh fetch), covering it.
+    func refresh(
+        settings: CircleSettings,
+        now: Date? = nil,
+        connections: () -> [Connection]
+    ) async {
+        guard !isRefreshing else {
+            needsAnotherRefresh = true
+            return
+        }
+        isRefreshing = true
+        defer { isRefreshing = false }
 
-        guard await ensureAuthorization(askingIsWorthIt: !reminders.isEmpty) else {
+        repeat {
+            needsAnotherRefresh = false
+            await performRefresh(connections: connections(), settings: settings, now: now ?? .now)
+        } while needsAnotherRefresh
+    }
+
+    private func performRefresh(connections: [Connection], settings: CircleSettings, now: Date) async {
+        let pending = await center.pendingRequestIdentifiers()
+            .filter { $0.hasPrefix(Self.identifierPrefix) }
+
+        var ledger = NotificationLedger.load(from: defaults)
+        ledger.recordDeliveries(pending: Set(pending), now: now)
+        ledger.pruneHistory(keeping: Set(connections.map(\.reminderKey)))
+
+        let plan = Self.plan(
+            for: connections,
+            history: ledger.history,
+            intervalDays: { settings.heartbeatDays(for: $0) },
+            now: now
+        )
+
+        guard await ensureAuthorization(askingIsWorthIt: !plan.isEmpty) else {
+            ledger.save(to: defaults)
             Self.logger.info("Notifications not authorized; skipping schedule refresh")
             return
         }
 
-        let pending = await center.pendingNotificationRequests()
-            .map(\.identifier)
-            .filter { $0.hasPrefix(Self.identifierPrefix) }
-        center.removePendingNotificationRequests(withIdentifiers: pending)
+        center.removePendingRequests(withIdentifiers: pending)
+        ledger.scheduled = [:]
 
-        var scheduled = 0
-        for (fireDate, reminder) in reminders {
+        for item in plan {
             let content = UNMutableNotificationContent()
-            content.title = reminder.title
-            content.body = reminder.message
+            content.title = item.reminder.title
+            content.body = item.reminder.message
             content.sound = .default
 
             let components = Calendar.current.dateComponents(
                 [.year, .month, .day, .hour, .minute],
-                from: fireDate
+                from: item.fireDate
             )
             let request = UNNotificationRequest(
-                identifier: Self.identifierPrefix + UUID().uuidString,
+                identifier: item.identifier,
                 content: content,
                 trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
             )
             do {
                 try await center.add(request)
-                scheduled += 1
+                ledger.scheduled[item.identifier] = NotificationLedger.Entry(
+                    connectionKey: item.connectionKey,
+                    type: item.reminder.type,
+                    fireDate: item.fireDate,
+                    messageVariant: item.reminder.messageVariant
+                )
             } catch {
                 Self.logger.error("Failed to schedule reminder: \(error.localizedDescription, privacy: .public)")
             }
         }
 
-        Self.logger.info("Scheduled \(scheduled) reminder(s), replacing \(pending.count) pending")
+        ledger.save(to: defaults)
+        Self.logger.info("Scheduled \(ledger.scheduled.count) reminder(s), replacing \(pending.count) pending")
     }
 
-    /// Resolves when a reminder's notification fires, or `nil` when it should
-    /// not be scheduled at all. Heartbeats and milestones roll an already-past
-    /// slot forward; birthdays never do (see `birthdayDeliveryDate`).
-    static func fireDate(
-        for reminder: Reminder, createdAt: Date, now: Date, calendar: Calendar = .current
-    ) -> Date? {
-        switch reminder.type {
-        case .birthday:
-            return birthdayDeliveryDate(
-                for: reminder.date, createdAt: createdAt, now: now, calendar: calendar
-            )
-        case .heartbeat, .milestone:
-            return deliveryDate(for: reminder.date, now: now, calendar: calendar)
+    // MARK: - Planning
+
+    /// The full schedule for `connections` at `now` — pure, so the delivery
+    /// rules are unit-testable without touching `UNUserNotificationCenter`.
+    ///
+    /// Birthdays and follow-ups are pinned to their day; their slot is dropped
+    /// once it has passed (refresh can't re-fire a banner that already went
+    /// out). Heartbeats then take one day each, most overdue first: the first
+    /// day at or after the target that holds no other nudge and whose slot is
+    /// still ahead — or none, once pushed onto its own connection's follow-up
+    /// day. Soonest-first, capped at `maxScheduled`; far-out ones
+    /// return as later refreshes roll the horizon forward.
+    static func plan(
+        for connections: [Connection],
+        history: [String: NudgeHistory],
+        intervalDays: @escaping (Circle) -> Int? = { $0.baseDaysBetweenHeartbeats },
+        now: Date,
+        calendar: Calendar = .current
+    ) -> [PlannedNotification] {
+        let engine = RhythmEngine(
+            calendar: calendar,
+            intervalDays: intervalDays,
+            nudgeHistory: { history[$0.reminderKey] }
+        )
+        let today = calendar.startOfDay(for: now)
+
+        var planned: [PlannedNotification] = []
+        var heartbeats: [(connection: Connection, reminder: Reminder)] = []
+        // Days that can't take a heartbeat. Birthday and follow-up days block
+        // even after their banner fired (the engine keeps them as candidates
+        // all day), and a nudge delivered earlier today uses today up.
+        var occupiedDays: Set<Date> = []
+        // A heartbeat must land before its own connection's follow-up (the
+        // engine's rule); the budget may push it there, and then it's dropped.
+        var followUpDays: [String: Date] = [:]
+        if history.values.contains(where: { calendar.isDate($0.lastNudgeAt, inSameDayAs: now) }) {
+            occupiedDays.insert(today)
         }
+
+        func entry(_ reminder: Reminder, for connection: Connection, at fireDate: Date) -> PlannedNotification {
+            PlannedNotification(
+                identifier: identifier(for: connection, type: reminder.type),
+                connectionKey: connection.reminderKey,
+                fireDate: fireDate,
+                reminder: reminder
+            )
+        }
+
+        for connection in connections {
+            for reminder in engine.reminders(for: connection, from: now) {
+                switch reminder.type {
+                case .heartbeat:
+                    heartbeats.append((connection, reminder))
+                case .birthday:
+                    occupiedDays.insert(calendar.startOfDay(for: reminder.date))
+                    if let fireDate = birthdayDeliveryDate(
+                        for: reminder.date, createdAt: connection.createdAt, now: now, calendar: calendar
+                    ) {
+                        planned.append(entry(reminder, for: connection, at: fireDate))
+                    }
+                case .milestone:
+                    occupiedDays.insert(calendar.startOfDay(for: reminder.date))
+                    followUpDays[connection.reminderKey] = calendar.startOfDay(for: reminder.date)
+                    let fireDate = nudgeDeliveryDate(
+                        on: reminder.date, createdAt: connection.createdAt, calendar: calendar
+                    )
+                    if fireDate > now {
+                        planned.append(entry(reminder, for: connection, at: fireDate))
+                    }
+                }
+            }
+        }
+
+        let byUrgency = heartbeats.sorted {
+            ($0.reminder.date, $0.connection.reminderKey) < ($1.reminder.date, $1.connection.reminderKey)
+        }
+        for (connection, reminder) in byUrgency {
+            let followUpDay = followUpDays[connection.reminderKey] ?? .distantFuture
+            var day = max(calendar.startOfDay(for: reminder.date), today)
+            while day < followUpDay {
+                if !occupiedDays.contains(day) {
+                    let slot = nudgeDeliveryDate(on: day, createdAt: connection.createdAt, calendar: calendar)
+                    if slot > now {
+                        planned.append(entry(reminder, for: connection, at: slot))
+                        occupiedDays.insert(day)
+                        break
+                    }
+                }
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = next
+            }
+        }
+
+        return Array(planned.sorted { $0.fireDate < $1.fireDate }.prefix(maxScheduled))
+    }
+
+    /// One request per (connection, type) — re-adding replaces rather than
+    /// piling up, and the ledger can recognize what it scheduled before.
+    static func identifier(for connection: Connection, type: Reminder.ReminderType) -> String {
+        identifierPrefix + connection.reminderKey + "." + type.rawValue
+    }
+
+    /// A deterministic minute inside the 09:30–18:59 nudge window on
+    /// `target`'s day, seeded from (createdAt, day) bit patterns like the
+    /// engine's fuzzy offsets (never `Hasher`, never a live RNG), so the slot
+    /// holds across refreshes and launches while varying per connection and day.
+    static func nudgeDeliveryDate(on target: Date, createdAt: Date, calendar: Calendar = .current) -> Date {
+        let day = calendar.startOfDay(for: target)
+        var generator = SeededRandomNumberGenerator(createdAt, day, salt: nudgeSlotSalt)
+        let minute = nudgeWindowStartMinute + Int.random(in: 0..<nudgeWindowMinutes, using: &generator)
+        return calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day) ?? day
     }
 
     /// A deterministic minute inside the 8:00–11:59 window on the birthday
     /// itself, seeded like the engine's fuzzy offsets (never `Hasher`, never a
     /// live RNG) so the slot holds across refreshes and launches. Returns
     /// `nil` once the slot has passed: "It's [Name]'s birthday today!" is only
-    /// true on the day, and because refresh is stateless it can't know the
-    /// banner already fired — rolling a passed slot to the next day is what
-    /// once produced day-after duplicates.
+    /// true on the day, and a passed slot may already have fired — rolling it
+    /// to the next day is what once produced day-after duplicates.
     static func birthdayDeliveryDate(
         for target: Date, createdAt: Date, now: Date, calendar: Calendar = .current
     ) -> Date? {
         let day = calendar.startOfDay(for: target)
-        let seed = createdAt.timeIntervalSinceReferenceDate.bitPattern
-            ^ (day.timeIntervalSinceReferenceDate.bitPattern &* 0x9E37_79B9_7F4A_7C15)
-        var generator = SeededRandomNumberGenerator(seed: seed)
+        var generator = SeededRandomNumberGenerator(createdAt, day)
         let minuteOffset = Int.random(in: 0..<birthdayWindowMinutes, using: &generator)
         guard let slot = calendar.date(
             bySettingHour: birthdayWindowStartHour + minuteOffset / 60,
@@ -152,21 +355,7 @@ final class NotificationScheduler {
         return slot
     }
 
-    /// Nudges land at `deliveryHour` on the target day; anything already due
-    /// (overdue heartbeats included) lands at the next occurrence of that
-    /// hour, so it still arrives instead of silently never firing.
-    static func deliveryDate(for target: Date, now: Date, calendar: Calendar = .current) -> Date {
-        let onTargetDay = calendar.date(
-            bySettingHour: deliveryHour, minute: 0, second: 0, of: target
-        ) ?? target
-        if onTargetDay > now { return onTargetDay }
-
-        let todaysSlot = calendar.date(
-            bySettingHour: deliveryHour, minute: 0, second: 0, of: now
-        ) ?? now
-        if todaysSlot > now { return todaysSlot }
-        return calendar.date(byAdding: .day, value: 1, to: todaysSlot) ?? todaysSlot
-    }
+    // MARK: - Permission
 
     /// Called when the explainer is dismissed: raises the system prompt — the
     /// single real decision point — and on grant schedules right away instead
@@ -185,8 +374,7 @@ final class NotificationScheduler {
     /// first; dismissing it runs the real request (`requestPermission`).
     /// This refresh returns unscheduled either way.
     private func ensureAuthorization(askingIsWorthIt: Bool) async -> Bool {
-        let settings = await center.notificationSettings()
-        switch settings.authorizationStatus {
+        switch await center.authorizationStatus() {
         case .authorized, .provisional, .ephemeral:
             return true
         case .notDetermined:
