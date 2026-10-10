@@ -1405,6 +1405,70 @@ struct NotificationResponderTests {
     }
 }
 
+// MARK: - Routing (deep links, quick actions)
+
+@MainActor
+@Suite(.sharedStore)
+struct RoutingTests {
+
+    private func route(_ string: String) -> AppRouter.Route? {
+        URL(string: string).flatMap(AppRouter.Route.init(url:))
+    }
+
+    @Test func parsesNookURLs() {
+        #expect(route("nook://new-moment") == .newMoment(connectionKey: nil))
+        #expect(route("nook://new-moment?connection=4f2a") == .newMoment(connectionKey: "4f2a"))
+        #expect(route("nook://new-moment?connection=") == .newMoment(connectionKey: nil))
+        #expect(route("nook://new-connection") == .newConnection)
+        // Schemes are case-insensitive; hosts are matched the same way.
+        #expect(route("NOOK://New-Connection") == .newConnection)
+    }
+
+    @Test func ignoresForeignAndUnknownURLs() {
+        #expect(route("https://new-moment") == nil)
+        #expect(route("nook://settings") == nil)
+        #expect(route("nook:new-moment") == nil)
+    }
+
+    /// The widgets launch the app with exactly these; a misspelling would
+    /// silently turn every widget tap into a plain app launch.
+    @Test func widgetURLsRoute() {
+        #expect(AppRouter.Route(url: DeepLink.newMoment) == .newMoment(connectionKey: nil))
+        #expect(AppRouter.Route(url: DeepLink.newConnection) == .newConnection)
+    }
+
+    /// Info.plist and code must agree: every declared quick action routes,
+    /// and the scheme the parser expects is registered.
+    @Test func infoPlistDeclaresRoutableQuickActionsAndTheScheme() throws {
+        let items = try #require(
+            Bundle.main.object(forInfoDictionaryKey: "UIApplicationShortcutItems") as? [[String: Any]]
+        )
+        let routes = items.map { ($0["UIApplicationShortcutItemType"] as? String).flatMap(AppRouter.Route.init(shortcutType:)) }
+        #expect(routes == [.newMoment(connectionKey: nil), .newConnection])
+
+        let urlTypes = try #require(
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        )
+        #expect(urlTypes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] } == [DeepLink.scheme])
+    }
+
+    @Test func routesResolveToSheets() throws {
+        let context = try TestStore.freshContext()
+        // An empty journal has nobody to attribute a moment to.
+        #expect(ActiveSheet.resolving(.newMoment(connectionKey: nil), in: context)?.id == ActiveSheet.newConnection.id)
+
+        let maya = Connection(name: "Maya", circle: .frequent)
+        context.insert(maya)
+        try context.save()
+
+        #expect(ActiveSheet.resolving(.newMoment(connectionKey: nil), in: context)?.id == ActiveSheet.newMoment(nil).id)
+        #expect(ActiveSheet.resolving(.newMoment(connectionKey: maya.reminderKey), in: context)?.id == ActiveSheet.newMoment(maya).id)
+        #expect(ActiveSheet.resolving(.newConnection, in: context)?.id == ActiveSheet.newConnection.id)
+        // Deleted since the banner or link was made: nothing to open.
+        #expect(ActiveSheet.resolving(.newMoment(connectionKey: "deleted"), in: context) == nil)
+    }
+}
+
 /// An isolated, empty `UserDefaults` suite.
 private func makeIsolatedDefaults() -> UserDefaults {
     let suiteName = "nook-tests-\(UUID().uuidString)"

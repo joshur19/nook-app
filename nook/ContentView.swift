@@ -9,7 +9,7 @@ enum AppTab {
 /// Everything ContentView presents, as one sheet item: changing the item
 /// swaps sheets cleanly (SwiftUI dismisses the open one first), which routed
 /// requests rely on when something is already showing.
-private enum ActiveSheet: Identifiable {
+enum ActiveSheet: Identifiable {
     case newConnection
     /// The moment composer; `nil` lets the user pick the connection.
     case newMoment(Connection?)
@@ -18,6 +18,23 @@ private enum ActiveSheet: Identifiable {
         switch self {
         case .newConnection: return "newConnection"
         case .newMoment(let connection): return "newMoment." + (connection?.reminderKey ?? "picker")
+        }
+    }
+
+    /// What a routed request opens; `nil` when there's nothing sensible to
+    /// show — a connection deleted since its banner or link was made, where
+    /// just opening the app is fine.
+    static func resolving(_ route: AppRouter.Route, in context: ModelContext) -> ActiveSheet? {
+        switch route {
+        case .newMoment(let connectionKey?):
+            return context.connection(withReminderKey: connectionKey).map { .newMoment($0) }
+        case .newMoment(nil):
+            // The widgets and quick action can't grey out like the Add menu
+            // does: with nobody to attribute a moment to, add someone first.
+            let count = (try? context.fetchCount(FetchDescriptor<Connection>())) ?? 0
+            return count > 0 ? .newMoment(nil) : .newConnection
+        case .newConnection:
+            return .newConnection
         }
     }
 }
@@ -78,12 +95,21 @@ struct ContentView: View {
                 MomentComposerView(connection: connection)
             }
         }
-        // Requests from outside the UI (a heartbeat's "Log a moment"), also
-        // picked up at first appearance when one arrived before the scene.
+        // Requests from outside the UI (a heartbeat's "Log a moment", a quick
+        // action, a nook:// URL), also picked up at first appearance when one
+        // arrived before the scene.
         .onChange(of: router.pendingRoute, initial: true) { _, route in
             guard let route else { return }
             router.pendingRoute = nil
-            open(route)
+            if let sheet = ActiveSheet.resolving(route, in: modelContext) {
+                activeSheet = sheet
+            }
+        }
+        .onOpenURL { url in
+            // Anything but one of Nook's own links just opens the app.
+            if let route = AppRouter.Route(url: url) {
+                router.pendingRoute = route
+            }
         }
         .task {
             await scheduler.refresh(context: modelContext, settings: circleSettings)
@@ -118,15 +144,6 @@ struct ContentView: View {
             }
         } message: {
             Text("Nook works by reminding you to reach out — a quiet nudge when it's been a while, follow-ups you planned, birthdays. These notifications are the app's whole purpose. Everything stays on your device; no marketing, ever.\n\niOS will ask for your decision next.")
-        }
-    }
-
-    private func open(_ route: AppRouter.Route) {
-        switch route {
-        case .newMoment(let connectionKey):
-            // Deleted since the banner was scheduled: just opening the app is fine.
-            guard let connection = modelContext.connection(withReminderKey: connectionKey) else { return }
-            activeSheet = .newMoment(connection)
         }
     }
 }

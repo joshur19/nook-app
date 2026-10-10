@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.joshuarueck.nook</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>nook</string>
+			</array>
+		</dict>
+	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>plus.bubble</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New Moment</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.joshuarueck.nook.new-moment</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>person.badge.plus</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New Connection</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.joshuarueck.nook.new-connection</string>
+		</dict>
+	</array>
+</dict>
+</plist>

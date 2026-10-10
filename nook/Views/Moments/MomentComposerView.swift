@@ -254,6 +254,22 @@ private struct ConnectionPickerView: View {
             isPresented: $isSearchPresented,
             placement: .navigationBarDrawer(displayMode: .always)
         )
+        .keepsNavigationBarDuringSearch()
+    }
+}
+
+private extension View {
+    /// By default an active search hides the title row and the bar shrinks to
+    /// the field; dismissing it regrows the bar while the keyboard leaves, and
+    /// the list overshoots far below its resting place before snapping back.
+    /// Keeping the title row up keeps the bar's height — nothing to animate.
+    @ViewBuilder
+    func keepsNavigationBarDuringSearch() -> some View {
+        if #available(iOS 17.1, *) {
+            searchPresentationToolbarBehavior(.avoidHidingContent)
+        } else {
+            self
+        }
     }
 }
 

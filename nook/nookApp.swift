@@ -59,6 +59,53 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         let center = UNUserNotificationCenter.current()
         center.delegate = responder
         center.setNotificationCategories(NotificationScheduler.notificationCategories)
+        SceneDelegate.router = router
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = SceneDelegate.self
+        return configuration
+    }
+}
+
+/// Receives Home Screen quick actions, which iOS hands to the scene delegate
+/// rather than the app's. SwiftUI still runs the scene (window, `onOpenURL`)
+/// and forwards these calls here.
+final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    /// SwiftUI instantiates this class itself, so it can't be handed the
+    /// router; `AppDelegate` sets it at launch, before any scene connects.
+    static var router: AppRouter?
+
+    /// A cold launch from a quick action delivers it here…
+    func scene(
+        _ scene: UIScene,
+        willConnectTo session: UISceneSession,
+        options connectionOptions: UIScene.ConnectionOptions
+    ) {
+        if let shortcutItem = connectionOptions.shortcutItem {
+            route(shortcutItem)
+        }
+    }
+
+    /// …and one picked while Nook is running, here.
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        completionHandler(route(shortcutItem))
+    }
+
+    @discardableResult
+    private func route(_ shortcutItem: UIApplicationShortcutItem) -> Bool {
+        guard let route = AppRouter.Route(shortcutType: shortcutItem.type) else { return false }
+        Self.router?.pendingRoute = route
         return true
     }
 }

@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		1365B4C8BD83B2CB14419A7C /* NookWidgetsExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 05C19BB1E69DDAA86A672491 /* NookWidgetsExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		03A4D6BA2F59E4960001FDF9 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -21,17 +25,68 @@
 			remoteGlobalIDString = 03A4D6AB2F59E4940001FDF9;
 			remoteInfo = nook;
 		};
+		90A8231AE5FA7E56C72F047A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 03A4D6A42F59E4940001FDF9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0F87758B9C71D92C6B2D4872;
+			remoteInfo = NookWidgetsExtension;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		4A24A3FAF75AD96BE37236E4 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				1365B4C8BD83B2CB14419A7C /* NookWidgetsExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		03A4D6AC2F59E4940001FDF9 /* nook.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = nook.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		03A4D6B92F59E4960001FDF9 /* nookTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = nookTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		03A4D6C32F59E4960001FDF9 /* nookUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = nookUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		05C19BB1E69DDAA86A672491 /* NookWidgetsExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NookWidgetsExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		15A9720AB5D2D8634AD8F765 /* Exceptions for "nook" folder in "nook" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 03A4D6AB2F59E4940001FDF9 /* nook */;
+		};
+		32AE1A9B4F5B6F43267E54CA /* Exceptions for "nook" folder in "NookWidgetsExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				DeepLink.swift,
+				DesignSystem/NookTheme.swift,
+			);
+			target = 0F87758B9C71D92C6B2D4872 /* NookWidgetsExtension */;
+		};
+		BBB6F06A2EB67E29390094CB /* Exceptions for "NookWidgets" folder in "NookWidgetsExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 0F87758B9C71D92C6B2D4872 /* NookWidgetsExtension */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		03A4D6AE2F59E4940001FDF9 /* nook */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				15A9720AB5D2D8634AD8F765 /* Exceptions for "nook" folder in "nook" target */,
+				32AE1A9B4F5B6F43267E54CA /* Exceptions for "nook" folder in "NookWidgetsExtension" target */,
+			);
 			path = nook;
 			sourceTree = "<group>";
 		};
@@ -43,6 +98,14 @@
 		03A4D6C62F59E4960001FDF9 /* nookUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = nookUITests;
+			sourceTree = "<group>";
+		};
+		0843F40F2CFBF3BE21FD1000 /* NookWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				BBB6F06A2EB67E29390094CB /* Exceptions for "NookWidgets" folder in "NookWidgetsExtension" target */,
+			);
+			path = NookWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -69,6 +132,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		3F5936BB826423F27E7576B8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -78,6 +148,7 @@
 				03A4D6AE2F59E4940001FDF9 /* nook */,
 				03A4D6BC2F59E4960001FDF9 /* nookTests */,
 				03A4D6C62F59E4960001FDF9 /* nookUITests */,
+				0843F40F2CFBF3BE21FD1000 /* NookWidgets */,
 				03A4D6AD2F59E4940001FDF9 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -88,6 +159,7 @@
 				03A4D6AC2F59E4940001FDF9 /* nook.app */,
 				03A4D6B92F59E4960001FDF9 /* nookTests.xctest */,
 				03A4D6C32F59E4960001FDF9 /* nookUITests.xctest */,
+				05C19BB1E69DDAA86A672491 /* NookWidgetsExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -102,10 +174,12 @@
 				03A4D6A82F59E4940001FDF9 /* Sources */,
 				03A4D6A92F59E4940001FDF9 /* Frameworks */,
 				03A4D6AA2F59E4940001FDF9 /* Resources */,
+				4A24A3FAF75AD96BE37236E4 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E9271729BB82F0A89F038643 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				03A4D6AE2F59E4940001FDF9 /* nook */,
@@ -163,6 +237,28 @@
 			productReference = 03A4D6C32F59E4960001FDF9 /* nookUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		0F87758B9C71D92C6B2D4872 /* NookWidgetsExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 829143A46753DEBDE14D0B19 /* Build configuration list for PBXNativeTarget "NookWidgetsExtension" */;
+			buildPhases = (
+				278851F0A55A3625FA33909B /* Sources */,
+				3F5936BB826423F27E7576B8 /* Frameworks */,
+				F1FB96EAD9CCBA084EBA5E9D /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0843F40F2CFBF3BE21FD1000 /* NookWidgets */,
+			);
+			name = NookWidgetsExtension;
+			packageProductDependencies = (
+			);
+			productName = NookWidgetsExtension;
+			productReference = 05C19BB1E69DDAA86A672491 /* NookWidgetsExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -184,6 +280,9 @@
 						CreatedOnToolsVersion = 26.3;
 						TestTargetID = 03A4D6AB2F59E4940001FDF9;
 					};
+					0F87758B9C71D92C6B2D4872 = {
+						CreatedOnToolsVersion = 27.0;
+					};
 				};
 			};
 			buildConfigurationList = 03A4D6A72F59E4940001FDF9 /* Build configuration list for PBXProject "nook" */;
@@ -203,6 +302,7 @@
 				03A4D6AB2F59E4940001FDF9 /* nook */,
 				03A4D6B82F59E4960001FDF9 /* nookTests */,
 				03A4D6C22F59E4960001FDF9 /* nookUITests */,
+				0F87758B9C71D92C6B2D4872 /* NookWidgetsExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -223,6 +323,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		03A4D6C12F59E4960001FDF9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F1FB96EAD9CCBA084EBA5E9D /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -253,6 +360,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		278851F0A55A3625FA33909B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -265,6 +379,11 @@
 			isa = PBXTargetDependency;
 			target = 03A4D6AB2F59E4940001FDF9 /* nook */;
 			targetProxy = 03A4D6C42F59E4960001FDF9 /* PBXContainerItemProxy */;
+		};
+		E9271729BB82F0A89F038643 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0F87758B9C71D92C6B2D4872 /* NookWidgetsExtension */;
+			targetProxy = 90A8231AE5FA7E56C72F047A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -400,6 +519,7 @@
 				DEVELOPMENT_TEAM = 5NK96W3H6P;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = nook/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Nook;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -433,6 +553,7 @@
 				DEVELOPMENT_TEAM = 5NK96W3H6P;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = nook/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Nook;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -540,6 +661,62 @@
 			};
 			name = Release;
 		};
+		50C6B0E4D4A36E5099959B74 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 5NK96W3H6P;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NookWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nook;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.joshuarueck.nook.NookWidgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5A33D31FE0B2E74BC049E77B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 5NK96W3H6P;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NookWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nook;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.joshuarueck.nook.NookWidgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -575,6 +752,15 @@
 			buildConfigurations = (
 				03A4D6D42F59E4960001FDF9 /* Debug */,
 				03A4D6D52F59E4960001FDF9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		829143A46753DEBDE14D0B19 /* Build configuration list for PBXNativeTarget "NookWidgetsExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				50C6B0E4D4A36E5099959B74 /* Debug */,
+				5A33D31FE0B2E74BC049E77B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
