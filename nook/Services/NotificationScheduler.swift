@@ -21,6 +21,14 @@ extension Connection {
     }
 }
 
+extension ModelContext {
+    /// The connection a notification is about, if it still exists. Filtered
+    /// in memory: `reminderKey` is derived, so no store predicate can see it.
+    func connection(withReminderKey key: String) -> Connection? {
+        (try? fetch(FetchDescriptor<Connection>()))?.first { $0.reminderKey == key }
+    }
+}
+
 /// The slice of `UNUserNotificationCenter` the scheduler uses — a seam so
 /// tests can drive `refresh` end-to-end against an in-memory fake.
 protocol NotificationCenterClient {
@@ -67,9 +75,11 @@ struct SystemNotificationCenter: NotificationCenterClient {
 ///
 /// Delivery rules: birthdays and follow-ups fire on their own day; check-in
 /// heartbeats are budgeted to **one per day**, never on a day that already
-/// has a birthday, follow-up or delivered nudge. A delivery ledger
-/// (`NotificationLedger`) records what fired, so an ignored heartbeat waits
-/// before coming back instead of repeating daily.
+/// has a birthday, follow-up or delivered nudge. Heartbeats honor the mutes
+/// (app-wide switch, circle set to Off, muted connection); birthdays and
+/// follow-ups ignore them. A delivery ledger (`NotificationLedger`) records
+/// what fired, so an ignored heartbeat waits before coming back instead of
+/// repeating daily.
 ///
 /// Notifications are best-effort by design — iOS may throttle them and the
 /// user may decline permission. The app must stay fully useful without them,
@@ -92,6 +102,40 @@ final class NotificationScheduler {
     @ObservationIgnored private var needsAnotherRefresh = false
 
     static let identifierPrefix = "nook.reminder."
+    /// `userInfo` key carrying `Connection.reminderKey`, so a notification
+    /// response can find the connection it's about.
+    nonisolated static let connectionKeyUserInfoKey = "connectionKey"
+
+    // MARK: Heartbeat actions
+
+    /// Heartbeats offer two answers right on the banner: "We've talked"
+    /// (handled in the background — contact Nook can't otherwise know about)
+    /// and "Log a moment" (opens the composer for that person).
+    static let heartbeatCategoryIdentifier = "nook.heartbeat"
+    static let talkedActionIdentifier = "nook.action.talked"
+    static let logMomentActionIdentifier = "nook.action.logMoment"
+
+    /// Registered once at launch (`AppDelegate`), before any banner can show.
+    static var notificationCategories: Set<UNNotificationCategory> {
+        let talked = UNNotificationAction(
+            identifier: talkedActionIdentifier,
+            title: "We've talked",
+            options: [],
+            icon: UNNotificationActionIcon(systemImageName: "checkmark.bubble")
+        )
+        let logMoment = UNNotificationAction(
+            identifier: logMomentActionIdentifier,
+            title: "Log a moment",
+            options: [.foreground],
+            icon: UNNotificationActionIcon(systemImageName: "plus.bubble")
+        )
+        return [UNNotificationCategory(
+            identifier: heartbeatCategoryIdentifier,
+            actions: [talked, logMoment],
+            intentIdentifiers: []
+        )]
+    }
+
     /// iOS keeps at most 64 pending local notifications per app; stay under
     /// it and prefer the soonest reminders.
     static let maxScheduled = 60
@@ -176,7 +220,7 @@ final class NotificationScheduler {
         let plan = Self.plan(
             for: connections,
             history: ledger.history,
-            intervalDays: { settings.heartbeatDays(for: $0) },
+            intervalDays: { settings.effectiveHeartbeatDays(for: $0) },
             now: now
         )
 
@@ -194,6 +238,10 @@ final class NotificationScheduler {
             content.title = item.reminder.title
             content.body = item.reminder.message
             content.sound = .default
+            content.userInfo = [Self.connectionKeyUserInfoKey: item.connectionKey]
+            if item.reminder.type == .heartbeat {
+                content.categoryIdentifier = Self.heartbeatCategoryIdentifier
+            }
 
             let components = Calendar.current.dateComponents(
                 [.year, .month, .day, .hour, .minute],

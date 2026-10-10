@@ -33,21 +33,23 @@ struct NudgeHistory: Codable, Equatable {
 ///
 /// Three kinds of nudges:
 /// - **Heartbeats:** recurring, at the per-circle cadence resolved via
-///   `intervalDays` (user-customizable in Settings; `nil` means manual-only,
-///   the inner circle's default) with a fuzzy ±3-day offset so reminders
-///   don't feel mechanical.
+///   `intervalDays` (user-customizable in Settings; `nil` means off, the
+///   inner circle's default and how the app-wide mute is passed in) with a
+///   fuzzy ±3-day offset so reminders don't feel mechanical. A connection
+///   with `nudgesMuted` gets none either.
 /// - **Milestones:** one-time follow-ups a moment carries (`followUpDate`).
 ///   A heartbeat due on or after the follow-up's day is redundant and dropped.
 /// - **Birthdays:** the next occurrence of `connection.birthday`, independent
 ///   of the heartbeat/milestone pick — except a heartbeat landing on the
 ///   birthday itself is dropped as redundant.
 ///
-/// The heartbeat anchors to `lastInteractionDate`, so logging a moment resets
-/// the interval — and because anchors differ per connection, a circle's
-/// reminders spread out instead of all firing together. The fuzzy offset is
-/// derived deterministically from stable bits of (createdAt, anchor), never
-/// drawn from a live RNG, so a nudge date holds across recomputations *and*
-/// app launches until a new interaction moves the anchor.
+/// The heartbeat anchors to `lastInteractionDate`, so logging a moment (or a
+/// "We've talked") resets the interval — and because anchors differ per
+/// connection, a circle's reminders spread out instead of all firing
+/// together. The fuzzy offset is derived deterministically from stable bits
+/// of (createdAt, anchor), never drawn from a live RNG, so a nudge date holds
+/// across recomputations *and* app launches until a new interaction moves
+/// the anchor.
 ///
 /// A nudge that was delivered but not followed by an interaction (as far as
 /// Nook knows — people talk without logging it) doesn't repeat the next day:
@@ -87,15 +89,18 @@ struct RhythmEngine {
     // MARK: - Core API
 
     /// The recurring nudge target: last interaction plus the circle's fuzzy
-    /// cadence. `nil` when the circle is manual-only. The result may lie in
-    /// the past — that reads as "overdue", not "never".
+    /// cadence. `nil` when the circle's nudges are off or the connection is
+    /// muted. The result may lie in the past — that reads as "overdue", not
+    /// "never".
     ///
     /// If a nudge was delivered after the last interaction, the target moves
     /// to `renudgeDays` after that delivery — never earlier than the regular
     /// target. Without this, an overdue heartbeat stayed overdue after firing
     /// and was re-sent every day until a moment was logged.
     func nextHeartbeat(for connection: Connection, from now: Date) -> Date? {
-        guard let baseDays = intervalDays(connection.circle) else { return nil }
+        guard !connection.nudgesMuted, let baseDays = intervalDays(connection.circle) else {
+            return nil
+        }
         let anchor = connection.lastInteractionDate
         let interval = baseDays + fuzzyOffset(for: connection, anchor: anchor)
         guard let regular = calendar.date(byAdding: .day, value: interval, to: anchor) else {

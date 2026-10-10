@@ -6,23 +6,32 @@ enum AppTab {
     case home, settings
 }
 
-private enum AddSheet: String, Identifiable {
+/// Everything ContentView presents, as one sheet item: changing the item
+/// swaps sheets cleanly (SwiftUI dismisses the open one first), which routed
+/// requests rely on when something is already showing.
+private enum ActiveSheet: Identifiable {
     case newConnection
-    case newMoment
+    /// The moment composer; `nil` lets the user pick the connection.
+    case newMoment(Connection?)
 
-    var id: String { rawValue }
+    var id: String {
+        switch self {
+        case .newConnection: return "newConnection"
+        case .newMoment(let connection): return "newMoment." + (connection?.reminderKey ?? "picker")
+        }
+    }
 }
 
 struct ContentView: View {
     @Environment(CircleSettings.self) private var circleSettings
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(NotificationScheduler.self) private var scheduler
+    @Environment(AppRouter.self) private var router
 
     @State private var selectedTab: AppTab = .home
-    @State private var activeAddSheet: AddSheet?
+    @State private var activeSheet: ActiveSheet?
     @State private var homePath: [Connection] = []
-    @State private var momentComposerConnection: Connection?
-    @State private var scheduler = NotificationScheduler()
 
     @Query private var connections: [Connection]
 
@@ -57,20 +66,24 @@ struct ContentView: View {
                 selectedTab: $selectedTab,
                 canAddMoment: !connections.isEmpty,
                 detailConnection: detailConnection,
-                onAdd: { activeAddSheet = $0 },
-                onNewMoment: { momentComposerConnection = $0 }
+                onAdd: { activeSheet = $0 },
+                onNewMoment: { activeSheet = .newMoment($0) }
             )
         }
-        .sheet(item: $activeAddSheet) { sheet in
+        .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .newConnection:
                 NewConnectionSheet()
-            case .newMoment:
-                MomentComposerView(connection: nil)
+            case .newMoment(let connection):
+                MomentComposerView(connection: connection)
             }
         }
-        .sheet(item: $momentComposerConnection) { connection in
-            MomentComposerView(connection: connection)
+        // Requests from outside the UI (a heartbeat's "Log a moment"), also
+        // picked up at first appearance when one arrived before the scene.
+        .onChange(of: router.pendingRoute, initial: true) { _, route in
+            guard let route else { return }
+            router.pendingRoute = nil
+            open(route)
         }
         .task {
             await scheduler.refresh(context: modelContext, settings: circleSettings)
@@ -107,6 +120,15 @@ struct ContentView: View {
             Text("Nook works by reminding you to reach out — a quiet nudge when it's been a while, follow-ups you planned, birthdays. These notifications are the app's whole purpose. Everything stays on your device; no marketing, ever.\n\niOS will ask for your decision next.")
         }
     }
+
+    private func open(_ route: AppRouter.Route) {
+        switch route {
+        case .newMoment(let connectionKey):
+            // Deleted since the banner was scheduled: just opening the app is fine.
+            guard let connection = modelContext.connection(withReminderKey: connectionKey) else { return }
+            activeSheet = .newMoment(connection)
+        }
+    }
 }
 
 // MARK: - Bottom Bar
@@ -119,7 +141,7 @@ private struct BottomBar: View {
     @Binding var selectedTab: AppTab
     let canAddMoment: Bool
     let detailConnection: Connection?
-    let onAdd: (AddSheet) -> Void
+    let onAdd: (ActiveSheet) -> Void
     let onNewMoment: (Connection) -> Void
 
     private var isDetail: Bool { detailConnection != nil }
@@ -170,7 +192,7 @@ private struct BottomBar: View {
 
             Menu {
                 Button {
-                    onAdd(.newMoment)
+                    onAdd(.newMoment(nil))
                 } label: {
                     Label("New Moment", systemImage: "plus.bubble")
                 }
@@ -243,4 +265,6 @@ private struct GlassCapsule: View {
     ContentView()
         .modelContainer(SampleData.previewContainer())
         .environment(CircleSettings())
+        .environment(NotificationScheduler())
+        .environment(AppRouter())
 }

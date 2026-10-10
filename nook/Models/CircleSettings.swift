@@ -24,9 +24,21 @@ final class CircleSettings {
     var distantIntervalDays: Int?      { didSet { persistInterval(distantIntervalDays,      key: Keys.distantInterval) } }
     var acquaintanceIntervalDays: Int? { didSet { persistInterval(acquaintanceIntervalDays, key: Keys.acquaintanceInterval) } }
 
+    // MARK: - App-wide switch
+
+    /// Master switch for check-in heartbeats. Off silences every circle at
+    /// once while keeping their cadences for when it's turned back on;
+    /// birthdays and follow-ups fire either way.
+    var checkInNudgesEnabled: Bool {
+        didSet {
+            defaults.set(checkInNudgesEnabled, forKey: Keys.checkInNudgesEnabled)
+            NotificationCenter.default.post(name: .nookReminderInputsDidChange, object: nil)
+        }
+    }
+
     // MARK: - Convenience
 
-    /// The heartbeat cadence for a circle, `nil` when nudges are manual-only.
+    /// The heartbeat cadence chosen for a circle, `nil` when set to Off.
     func heartbeatDays(for circle: Circle) -> Int? {
         switch circle {
         case .inner:        return innerIntervalDays
@@ -34,6 +46,13 @@ final class CircleSettings {
         case .distant:      return distantIntervalDays
         case .acquaintance: return acquaintanceIntervalDays
         }
+    }
+
+    /// The cadence the scheduler actually uses: the circle's, or `nil` for
+    /// every circle while check-in nudges are off app-wide. (Settings binds to
+    /// `heartbeatDays(for:)`, so the pickers keep showing the stored choice.)
+    func effectiveHeartbeatDays(for circle: Circle) -> Int? {
+        checkInNudgesEnabled ? heartbeatDays(for: circle) : nil
     }
 
     /// Display label for a circle, falling back to the built-in name
@@ -83,6 +102,7 @@ final class CircleSettings {
         frequentIntervalDays     = Self.loadInterval(defaults, key: Keys.frequentInterval,     fallback: Circle.frequent.baseDaysBetweenHeartbeats)
         distantIntervalDays      = Self.loadInterval(defaults, key: Keys.distantInterval,      fallback: Circle.distant.baseDaysBetweenHeartbeats)
         acquaintanceIntervalDays = Self.loadInterval(defaults, key: Keys.acquaintanceInterval, fallback: Circle.acquaintance.baseDaysBetweenHeartbeats)
+        checkInNudgesEnabled = defaults.object(forKey: Keys.checkInNudgesEnabled) as? Bool ?? true
     }
 
     // MARK: - Persistence
@@ -100,13 +120,14 @@ final class CircleSettings {
         static let frequentInterval     = "nook.circle.intervalDays.frequent"
         static let distantInterval      = "nook.circle.intervalDays.distant"
         static let acquaintanceInterval = "nook.circle.intervalDays.acquaintance"
+        static let checkInNudgesEnabled = "nook.nudges.checkInsEnabled"
     }
 
     private func persist(_ value: String, key: String) {
         defaults.set(value, forKey: key)
     }
 
-    /// Manual-only is stored as 0 so it stays distinguishable from
+    /// Off (manual-only) is stored as 0 so it stays distinguishable from
     /// "never customized" (missing key → circle's built-in cadence).
     private static func loadInterval(_ defaults: UserDefaults, key: String, fallback: Int?) -> Int? {
         guard let stored = defaults.object(forKey: key) as? Int else { return fallback }

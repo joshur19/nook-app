@@ -44,6 +44,19 @@ struct ConnectionDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    // Saved explicitly: autosave alone doesn't post the
+                    // change signal, and the mute moves the reminder queue.
+                    Button {
+                        connection.nudgesMuted.toggle()
+                        modelContext.saveLoggingErrors()
+                    } label: {
+                        if connection.nudgesMuted {
+                            Label("Unmute Nudges", systemImage: "bell")
+                        } else {
+                            Label("Mute Nudges", systemImage: "bell.slash")
+                        }
+                    }
+
                     Button(role: .destructive) {
                         isConfirmingDelete = true
                     } label: {

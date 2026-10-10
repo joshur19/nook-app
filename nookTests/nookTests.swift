@@ -38,6 +38,54 @@ private enum TestStore {
     }
 }
 
+/// Gives each test in a suite exclusive use of `TestStore`. Swift Testing
+/// runs tests concurrently when parallel testing is on (Xcode's default).
+/// Main-actor isolation keeps synchronous tests from overlapping, but an async
+/// test suspends mid-way, and another test's `freshContext()` would wipe the
+/// models it still holds (a SwiftData assertion crashes the host).
+private struct SharedStoreTrait: SuiteTrait, TestTrait, TestScoping {
+    var isRecursive: Bool { true }
+
+    /// Per test case only. Scoping a whole suite would deadlock: its own
+    /// tests would then wait for the lock the suite holds.
+    func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? {
+        testCase == nil ? nil : self
+    }
+
+    func provideScope(
+        for test: Test,
+        testCase: Test.Case?,
+        performing function: @concurrent @Sendable () async throws -> Void
+    ) async throws {
+        try await SharedStoreLock.shared.run(function)
+    }
+}
+
+extension Trait where Self == SharedStoreTrait {
+    /// For suites whose tests use `TestStore`.
+    static var sharedStore: Self { Self() }
+}
+
+/// A FIFO async mutex: one store-backed test at a time.
+private actor SharedStoreLock {
+    static let shared = SharedStoreLock()
+
+    private var isHeld = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run(_ body: @concurrent @Sendable () async throws -> Void) async throws {
+        if isHeld {
+            await withCheckedContinuation { waiters.append($0) }
+        } else {
+            isHeld = true
+        }
+        defer {
+            if waiters.isEmpty { isHeld = false } else { waiters.removeFirst().resume() }
+        }
+        try await body()
+    }
+}
+
 private func days(_ count: Double) -> TimeInterval {
     count * 24 * 60 * 60
 }
@@ -45,6 +93,7 @@ private func days(_ count: Double) -> TimeInterval {
 // MARK: - Model persistence
 
 @MainActor
+@Suite(.sharedStore)
 struct ConnectionPersistenceTests {
 
     @Test func savesAndFetchesConnection() throws {
@@ -138,12 +187,13 @@ struct ConnectionPersistenceTests {
 // MARK: - Derived helpers
 
 @MainActor
+@Suite(.sharedStore)
 struct ConnectionDerivedHelperTests {
 
     @Test func latestMomentPicksMostRecent() throws {
         let context = try TestStore.freshContext()
 
-        let connection = Connection(name: "Alex", circle: .frequent)
+        let connection = Connection(name: "Alex", circle: .frequent, createdAt: .now.addingTimeInterval(-days(30)))
         context.insert(connection)
         let older = Moment(date: .now.addingTimeInterval(-days(10)), content: "Older", connection: connection)
         let newer = Moment(date: .now.addingTimeInterval(-days(2)), content: "Newer", connection: connection)
@@ -160,6 +210,39 @@ struct ConnectionDerivedHelperTests {
         let connection = Connection(name: "Alex", circle: .distant, createdAt: created)
 
         #expect(connection.latestMoment == nil)
+        #expect(connection.lastInteractionDate == created)
+    }
+
+    /// The rhythm anchor is the latest of moment, "We've talked" and creation.
+    @Test func lastInteractionIsTheLatestOfMomentContactAndCreation() throws {
+        let context = try TestStore.freshContext()
+        let now = Date.now
+        let connection = Connection(name: "Alex", circle: .frequent, createdAt: now.addingTimeInterval(-days(30)))
+        context.insert(connection)
+        let moment = Moment(date: now.addingTimeInterval(-days(10)), content: "Coffee", connection: connection)
+        context.insert(moment)
+        try context.save()
+        #expect(connection.lastInteractionDate == moment.date)
+
+        // A "We've talked" after the moment moves the anchor…
+        connection.lastContactAt = now.addingTimeInterval(-days(2))
+        #expect(connection.lastInteractionDate == now.addingTimeInterval(-days(2)))
+
+        // …one before it doesn't.
+        connection.lastContactAt = now.addingTimeInterval(-days(20))
+        #expect(connection.lastInteractionDate == moment.date)
+    }
+
+    /// A first moment backdated to before the connection was added (logging
+    /// the last time you saw someone) doesn't make them overdue on day one.
+    @Test func backdatedMomentNeverAnchorsBeforeCreation() throws {
+        let context = try TestStore.freshContext()
+        let created = Date.now
+        let connection = Connection(name: "Alex", circle: .frequent, createdAt: created)
+        context.insert(connection)
+        context.insert(Moment(date: created.addingTimeInterval(-days(60)), content: "The wedding", connection: connection))
+        try context.save()
+
         #expect(connection.lastInteractionDate == created)
     }
 
@@ -203,6 +286,7 @@ struct ConnectionDerivedHelperTests {
 // MARK: - Rhythm engine
 
 @MainActor
+@Suite(.sharedStore)
 struct RhythmEngineTests {
 
     /// A fixed reference "now" so every calculation is reproducible.
@@ -412,6 +496,51 @@ struct RhythmEngineTests {
         #expect(engine.nextMilestone(for: connection) == nil)
         let reminder = try #require(engine.nextReminder(for: connection))
         #expect(reminder.type == .heartbeat)
+    }
+
+    // MARK: Mutes and "We've talked"
+
+    @Test func mutedConnectionKeepsBirthdaysAndFollowUps() throws {
+        let context = try TestStore.freshContext()
+        let connection = Connection(
+            name: "Maya", birthday: try birthday(daysFromNow: 40), circle: .frequent,
+            nudgesMuted: true, createdAt: now.addingTimeInterval(-days(60))
+        )
+        context.insert(connection)
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(59)),
+            content: "Caught up",
+            followUpTopic: "the move",
+            followUpDate: now.addingTimeInterval(days(3)),
+            connection: connection
+        ))
+        try context.save()
+
+        let engine = makeEngine()
+        #expect(engine.nextHeartbeat(for: connection, from: now) == nil)
+        #expect(engine.reminders(for: connection, from: now).map(\.type) == [.milestone, .birthday])
+
+        connection.nudgesMuted = false
+        #expect(engine.reminders(for: connection, from: now).map(\.type).contains(.heartbeat))
+    }
+
+    @Test func weveTalkedResetsTheIntervalLikeAMoment() throws {
+        let connection = Connection(
+            name: "Alex", circle: .frequent,
+            lastContactAt: now, createdAt: now.addingTimeInterval(-days(60))
+        )
+        try expectWithinFuzzWindow(makeEngine().nextHeartbeat(for: connection, from: now), base: 30, of: now)
+    }
+
+    /// The point of the action: answering a delivered heartbeat restores the
+    /// full cadence instead of the shorter re-nudge.
+    @Test func weveTalkedAfterADeliveredNudgeRestoresTheRegularRhythm() throws {
+        let connection = Connection(
+            name: "Alex", circle: .frequent,
+            lastContactAt: now, createdAt: now.addingTimeInterval(-days(60))
+        )
+        let engine = makeEngine(history: NudgeHistory(lastNudgeAt: now.addingTimeInterval(-3_600)))
+        try expectWithinFuzzWindow(engine.nextHeartbeat(for: connection, from: now), base: 30, of: now)
     }
 
     // MARK: Re-nudges (delivered but unanswered heartbeats)
@@ -724,6 +853,32 @@ struct CircleSettingsTests {
         #expect(reloaded.heartbeatDays(for: .frequent) == 60)
     }
 
+    @Test func checkInNudgesAreOnByDefaultAndTheSwitchPersists() throws {
+        let defaults = try isolatedDefaults()
+        let settings = CircleSettings(defaults: defaults)
+        #expect(settings.checkInNudgesEnabled)
+
+        settings.checkInNudgesEnabled = false
+        #expect(!CircleSettings(defaults: defaults).checkInNudgesEnabled)
+    }
+
+    /// The master switch silences every circle without touching the
+    /// cadences, so turning it back on restores exactly what was chosen.
+    @Test func checkInSwitchOffSilencesEveryCircleButKeepsCadences() throws {
+        let settings = CircleSettings(defaults: try isolatedDefaults())
+        settings.distantIntervalDays = 60
+        settings.checkInNudgesEnabled = false
+
+        for circle in Circle.allCases {
+            #expect(settings.effectiveHeartbeatDays(for: circle) == nil)
+        }
+        #expect(settings.heartbeatDays(for: .distant) == 60)
+
+        settings.checkInNudgesEnabled = true
+        #expect(settings.effectiveHeartbeatDays(for: .distant) == 60)
+        #expect(settings.effectiveHeartbeatDays(for: .frequent) == 30)
+    }
+
     @Test func manualOnlyIntervalPersistsAsDistinctFromDefault() throws {
         let defaults = try isolatedDefaults()
 
@@ -740,6 +895,7 @@ struct CircleSettingsTests {
 // MARK: - Notification scheduling
 
 @MainActor
+@Suite(.sharedStore)
 struct NotificationSchedulerTests {
 
     private let calendar = Calendar.current
@@ -977,6 +1133,71 @@ struct NotificationSchedulerTests {
         #expect(comeback.content.body != delivered.content.body)
     }
 
+    // MARK: Mutes and actions
+
+    @Test func checkInSwitchOffSilencesHeartbeatsButNotBirthdaysOrFollowUps() async throws {
+        let context = try TestStore.freshContext()
+        let center = FakeNotificationCenter()
+        let defaults = makeIsolatedDefaults()
+        let scheduler = NotificationScheduler(center: center, defaults: defaults)
+        let settings = CircleSettings(defaults: defaults)
+        settings.checkInNudgesEnabled = false
+        let now = morning
+
+        let friends = overdueConnections(3, before: now)
+        let maya = Connection(name: "Maya", birthday: day(3, from: now), circle: .inner, createdAt: now.addingTimeInterval(-days(5)))
+        for connection in friends + [maya] { context.insert(connection) }
+        context.insert(Moment(
+            date: now.addingTimeInterval(-days(50)),
+            content: "Lunch",
+            followUpTopic: "the exam",
+            followUpDate: day(5, from: now).addingTimeInterval(3_600),
+            connection: friends[0]
+        ))
+        try context.save()
+
+        await scheduler.refresh(settings: settings, now: now) { friends + [maya] }
+        #expect(Set(center.pending.keys) == [
+            NotificationScheduler.identifier(for: friends[0], type: .milestone),
+            NotificationScheduler.identifier(for: maya, type: .birthday),
+        ])
+
+        settings.checkInNudgesEnabled = true
+        await scheduler.refresh(settings: settings, now: now) { friends + [maya] }
+        #expect(center.pending.keys.filter { $0.hasSuffix(".heartbeat") }.count == 3)
+    }
+
+    @Test func heartbeatsOfferTheTalkedAndLogActions() async throws {
+        let center = FakeNotificationCenter()
+        let defaults = makeIsolatedDefaults()
+        let scheduler = NotificationScheduler(center: center, defaults: defaults)
+        let settings = CircleSettings(defaults: defaults)
+        let now = morning
+        let friend = overdueConnections(1, before: now)[0]
+        let maya = Connection(name: "Maya", birthday: day(3, from: now), circle: .inner, createdAt: now.addingTimeInterval(-days(5)))
+
+        await scheduler.refresh(settings: settings, now: now) { [friend, maya] }
+
+        let heartbeat = try #require(center.pending[NotificationScheduler.identifier(for: friend, type: .heartbeat)])
+        #expect(heartbeat.content.categoryIdentifier == NotificationScheduler.heartbeatCategoryIdentifier)
+        #expect(heartbeat.content.userInfo[NotificationScheduler.connectionKeyUserInfoKey] as? String == friend.reminderKey)
+        // Birthdays carry the key but no actions — "We've talked" answers a check-in.
+        let birthday = try #require(center.pending[NotificationScheduler.identifier(for: maya, type: .birthday)])
+        #expect(birthday.content.categoryIdentifier.isEmpty)
+        #expect(birthday.content.userInfo[NotificationScheduler.connectionKeyUserInfoKey] as? String == maya.reminderKey)
+
+        let category = try #require(NotificationScheduler.notificationCategories.first {
+            $0.identifier == NotificationScheduler.heartbeatCategoryIdentifier
+        })
+        let actions = category.actions
+        #expect(actions.map(\.identifier) == [
+            NotificationScheduler.talkedActionIdentifier, NotificationScheduler.logMomentActionIdentifier,
+        ])
+        // "We've talked" stays in the background; only "Log a moment" opens the app.
+        #expect(!actions[0].options.contains(.foreground))
+        #expect(actions[1].options.contains(.foreground))
+    }
+
     // MARK: Birthday delivery
 
     @Test func birthdaySlotStaysInsideMorningWindowOnTheDay() throws {
@@ -1089,6 +1310,101 @@ struct NotificationLedgerTests {
     }
 }
 
+// MARK: - Notification responses
+
+@MainActor
+@Suite(.sharedStore)
+struct NotificationResponderTests {
+
+    private let calendar = Calendar.current
+
+    /// 07:00 on a fixed day — before the nudge window opens.
+    private var morning: Date {
+        calendar.date(bySettingHour: 7, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_750_000_000))!
+    }
+
+    private struct Harness {
+        let context: ModelContext
+        let center: FakeNotificationCenter
+        let settings: CircleSettings
+        let scheduler: NotificationScheduler
+        let router: AppRouter
+        let responder: NotificationResponder
+    }
+
+    private func makeHarness() throws -> Harness {
+        let context = try TestStore.freshContext()
+        let center = FakeNotificationCenter()
+        let defaults = makeIsolatedDefaults()
+        let settings = CircleSettings(defaults: defaults)
+        let scheduler = NotificationScheduler(center: center, defaults: defaults)
+        let router = AppRouter()
+        let responder = NotificationResponder(context: context, settings: settings, scheduler: scheduler, router: router)
+        return Harness(context: context, center: center, settings: settings, scheduler: scheduler, router: router, responder: responder)
+    }
+
+    /// End to end: a heartbeat fires, the user answers "We've talked", and
+    /// the next heartbeat is a full cadence away — not the 15-day re-nudge an
+    /// unanswered one would get.
+    @Test func weveTalkedRecordsContactAndPushesTheNextHeartbeatOut() async throws {
+        let harness = try makeHarness()
+        let maya = Connection(name: "Maya", circle: .frequent, createdAt: morning.addingTimeInterval(-days(60)))
+        harness.context.insert(maya)
+        try harness.context.save()
+
+        await harness.scheduler.refresh(context: harness.context, settings: harness.settings, now: morning)
+        let evening = calendar.date(bySettingHour: 20, minute: 0, second: 0, of: morning)!
+        #expect(harness.center.deliver(through: evening).count == 1)
+
+        await harness.responder.handle(
+            actionIdentifier: NotificationScheduler.talkedActionIdentifier,
+            connectionKey: maya.reminderKey,
+            now: evening
+        )
+
+        #expect(maya.lastContactAt == evening)
+        #expect(maya.moments.isEmpty)
+        let next = try #require(harness.center.pending[NotificationScheduler.identifier(for: maya, type: .heartbeat)])
+        let nextDate = try #require(FakeNotificationCenter.fireDate(of: next))
+        let earliest = calendar.date(byAdding: .day, value: 30 - 3, to: calendar.startOfDay(for: evening))!
+        #expect(nextDate >= earliest)
+    }
+
+    @Test func logAMomentRoutesToTheComposerForThatConnection() async throws {
+        let harness = try makeHarness()
+        let maya = Connection(name: "Maya", circle: .frequent)
+        harness.context.insert(maya)
+        try harness.context.save()
+
+        await harness.responder.handle(
+            actionIdentifier: NotificationScheduler.logMomentActionIdentifier,
+            connectionKey: maya.reminderKey
+        )
+
+        #expect(harness.router.pendingRoute == .newMoment(connectionKey: maya.reminderKey))
+        #expect(maya.lastContactAt == nil)
+        #expect(harness.context.connection(withReminderKey: maya.reminderKey) === maya)
+    }
+
+    @Test func plainTapAndDeletedConnectionsChangeNothing() async throws {
+        let harness = try makeHarness()
+        let maya = Connection(name: "Maya", circle: .frequent)
+        harness.context.insert(maya)
+        try harness.context.save()
+
+        await harness.responder.handle(
+            actionIdentifier: UNNotificationDefaultActionIdentifier, connectionKey: maya.reminderKey
+        )
+        await harness.responder.handle(
+            actionIdentifier: NotificationScheduler.talkedActionIdentifier, connectionKey: "deleted"
+        )
+
+        #expect(maya.lastContactAt == nil)
+        #expect(harness.router.pendingRoute == nil)
+        #expect(harness.center.pending.isEmpty)
+    }
+}
+
 /// An isolated, empty `UserDefaults` suite.
 private func makeIsolatedDefaults() -> UserDefaults {
     let suiteName = "nook-tests-\(UUID().uuidString)"
@@ -1150,9 +1466,14 @@ private final class FakeNotificationCenter: NotificationCenterClient {
 // MARK: - CSV backup
 
 @MainActor
+@Suite(.sharedStore)
 struct CSVBackupTests {
 
     private let calendar = Calendar.current
+
+    /// The header every backup carried before columns were added in Phase B
+    /// (Oct 2026). Frozen here: files with it must import forever.
+    private static let v1Header = "name,circle,birthday,partner,how_we_met,custom_field_label,custom_field_value,created_at,moment_date,moment_content,follow_up_topic,follow_up_date"
 
     /// Seeds the context with two connections — one fully loaded with two
     /// moments (contents deliberately full of CSV-hostile characters), one
@@ -1169,6 +1490,8 @@ struct CSVBackupTests {
             howWeMet: "book club,\nback row",
             customFieldLabel: "Kids",
             customFieldValue: "Two",
+            nudgesMuted: true,
+            lastContactAt: Date(timeIntervalSinceReferenceDate: 725_000_000.5),
             createdAt: Date(timeIntervalSinceReferenceDate: 700_000_000.123)
         )
         context.insert(maya)
@@ -1215,6 +1538,9 @@ struct CSVBackupTests {
         #expect(maya.howWeMet == "book club,\nback row")
         #expect(maya.customFieldLabel == "Kids")
         #expect(maya.customFieldValue == "Two")
+        #expect(maya.nudgesMuted)
+        let lastContact = try #require(maya.lastContactAt)
+        #expect(abs(lastContact.timeIntervalSinceReferenceDate - 725_000_000.5) < 0.01)
         let birthdayComponents = calendar.dateComponents(
             [.month, .day], from: try #require(maya.birthday)
         )
@@ -1229,6 +1555,8 @@ struct CSVBackupTests {
 
         #expect(alex.name == "Alex")
         #expect(alex.moments.isEmpty)
+        #expect(!alex.nudgesMuted)
+        #expect(alex.lastContactAt == nil)
     }
 
     /// Importing a backup into the store it came from must be a no-op —
@@ -1255,7 +1583,7 @@ struct CSVBackupTests {
 
     @Test func malformedRowsAreSkippedNotFatal() throws {
         let context = try TestStore.freshContext()
-        let csv = CSVBackup.header.joined(separator: ",") + "\n"
+        let csv = Self.v1Header + "\n"
             + "Maya,inner,,,,,,,,,,\n"          // valid, minimal
             + ",inner,,,,,,,,,,\n"              // no name
             + "Alex,bestie,,,,,,,,,,\n"         // unknown circle
@@ -1273,7 +1601,7 @@ struct CSVBackupTests {
     /// Acquaintance) must keep importing alongside the current names.
     @Test func legacyCircleNamesStillImport() throws {
         let context = try TestStore.freshContext()
-        let csv = CSVBackup.header.joined(separator: ",") + "\n"
+        let csv = Self.v1Header + "\n"
             + "Maya,acquaintance,,,,,,,,,,\n"    // pre-rename export
             + "Alex,rarely,,,,,,,,,,\n"          // current export
             + "Sam,distant,,,,,,,,,,\n"
@@ -1299,11 +1627,88 @@ struct CSVBackupTests {
         }
     }
 
+    /// A complete pre-Phase-B backup row — vault fields, a follow-up — still
+    /// imports, with the newer fields at their defaults.
+    @Test func v1BackupImportsWithDefaultsForNewerColumns() throws {
+        let context = try TestStore.freshContext()
+        let csv = Self.v1Header + "\n"
+            + "Maya,often,03-14,Sam,Book club,Kids,Two,2025-01-01T09:00:00.000Z,"
+            + "2025-06-01T18:30:00.000Z,Dinner,How was Lisbon?,2025-06-15T09:00:00.000Z\n"
+
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary == CSVBackup.ImportSummary(connectionsAdded: 1, momentsAdded: 1, rowsSkipped: 0))
+        let maya = try #require(try context.fetch(FetchDescriptor<Connection>()).first)
+        #expect(maya.circle == .frequent)
+        #expect(maya.partnerName == "Sam")
+        #expect(maya.customFieldValue == "Two")
+        #expect(!maya.nudgesMuted)
+        #expect(maya.lastContactAt == nil)
+        #expect(maya.moments.first?.followUpTopic == "How was Lisbon?")
+    }
+
+    /// Columns resolve by name: any order, unknown extras ignored, missing
+    /// optional ones read as empty.
+    @Test func columnsResolveByNameInAnyOrderWithExtrasAndGaps() throws {
+        let context = try TestStore.freshContext()
+        let csv = "Moment_Content,favorite_color,Circle,NAME,nudges_muted,moment_date\n"
+            + "Coffee,teal,rarely,Maya,yes,2026-01-05T10:00:00Z\n"
+            + ",green,often,Alex,,\n"
+
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary == CSVBackup.ImportSummary(connectionsAdded: 2, momentsAdded: 1, rowsSkipped: 0))
+        let connections = try context.fetch(FetchDescriptor<Connection>())
+        let maya = try #require(connections.first { $0.name == "Maya" })
+        let alex = try #require(connections.first { $0.name == "Alex" })
+        #expect(maya.circle == .acquaintance)
+        #expect(maya.nudgesMuted)
+        #expect(maya.birthday == nil)
+        #expect(maya.moments.map(\.content) == ["Coffee"])
+        #expect(alex.circle == .frequent)
+        #expect(!alex.nudgesMuted)
+        #expect(alex.moments.isEmpty)
+    }
+
+    @Test func fileMissingARequiredColumnIsRejected() throws {
+        let context = try TestStore.freshContext()
+        #expect(throws: CSVBackup.ImportError.self) {
+            try CSVBackup.importCSV("name,birthday,created_at\nMaya,03-14,\n", into: context)
+        }
+        #expect(try context.fetch(FetchDescriptor<Connection>()).isEmpty)
+    }
+
+    /// Matched connections keep their vault fields, but a later "We've
+    /// talked" in the file is a fact like a moment: the newer date wins.
+    @Test func newerContactDateMergesIntoAnExistingConnection() throws {
+        let context = try TestStore.freshContext()
+        let createdAt = Date(timeIntervalSinceReferenceDate: 700_000_000)
+        let older = Date(timeIntervalSinceReferenceDate: 710_000_000)
+        let newer = Date(timeIntervalSinceReferenceDate: 720_000_000)
+        let maya = Connection(name: "Maya", circle: .frequent, lastContactAt: older, createdAt: createdAt)
+        context.insert(maya)
+        try context.save()
+
+        func backup(lastContact: Date, muted: Bool) -> String {
+            let twin = Connection(
+                name: "Maya", circle: .distant, nudgesMuted: muted, lastContactAt: lastContact, createdAt: createdAt
+            )
+            return CSVBackup.export([twin])
+        }
+
+        try CSVBackup.importCSV(backup(lastContact: newer, muted: true), into: context)
+        #expect(maya.lastContactAt.map { abs($0.timeIntervalSince(newer)) < 0.01 } == true)
+        #expect(maya.circle == .frequent)
+        #expect(!maya.nudgesMuted)
+
+        try CSVBackup.importCSV(backup(lastContact: older, muted: true), into: context)
+        #expect(maya.lastContactAt.map { abs($0.timeIntervalSince(newer)) < 0.01 } == true)
+        #expect(try context.fetch(FetchDescriptor<Connection>()).count == 1)
+    }
+
     /// The follow-up invariant holds on import: a topic without a date (or
     /// vice versa) comes in as a plain moment, not a half-filled follow-up.
     @Test func incompleteFollowUpImportsAsPlainMoment() throws {
         let context = try TestStore.freshContext()
-        let csv = CSVBackup.header.joined(separator: ",") + "\n"
+        let csv = Self.v1Header + "\n"
             + "Maya,inner,,,,,,,2026-01-05T10:00:00Z,Coffee,topic without a date,\n"
 
         let summary = try CSVBackup.importCSV(csv, into: context)

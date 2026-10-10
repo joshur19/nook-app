@@ -18,23 +18,33 @@ struct VaultView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
-                // Edits go through a draft so the stored name never ends up empty;
-                // blanking the field and leaving it restores the previous name.
-                TextField("Name", text: $nameDraft)
-                    .font(.nookConnectionTitle())
-                    .foregroundStyle(Color.nookForestGreen)
-                    .focused($isNameFocused)
-                    .onChange(of: nameDraft) { _, newValue in
-                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            connection.name = trimmed
+                HStack(spacing: 8) {
+                    // Edits go through a draft so the stored name never ends up empty;
+                    // blanking the field and leaving it restores the previous name.
+                    TextField("Name", text: $nameDraft)
+                        .font(.nookConnectionTitle())
+                        .foregroundStyle(Color.nookForestGreen)
+                        .focused($isNameFocused)
+                        .onChange(of: nameDraft) { _, newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmed.isEmpty {
+                                connection.name = trimmed
+                            }
                         }
-                    }
-                    .onChange(of: isNameFocused) { _, focused in
-                        if !focused, nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            nameDraft = connection.name
+                        .onChange(of: isNameFocused) { _, focused in
+                            if !focused, nameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                nameDraft = connection.name
+                            }
                         }
+
+                    // Messages' muted-conversation idiom; toggled from the ⋯ menu.
+                    if connection.nudgesMuted {
+                        Image(systemName: "bell.slash")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Nudges muted")
                     }
+                }
 
                 Picker("Circle", selection: $connection.circle) {
                     ForEach(Circle.allCases) { circle in

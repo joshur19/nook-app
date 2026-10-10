@@ -12,12 +12,22 @@ import SwiftData
 /// backup, or importing into a journal that already holds part of the data,
 /// never creates copies. Matched connections keep their current vault fields;
 /// import only ever adds.
+///
+/// Import resolves columns **by header name**, not position: only
+/// `requiredColumns` must be present, a missing optional column reads as
+/// empty, and unknown columns are ignored. Backups from any version — older
+/// ones lack columns added since — keep importing forever, so new columns
+/// can be added freely (at the end of the connection fields, by convention).
 enum CSVBackup {
     static let header = [
         "name", "circle", "birthday", "partner", "how_we_met",
         "custom_field_label", "custom_field_value", "created_at",
+        "nudges_muted", "last_contact_at",
         "moment_date", "moment_content", "follow_up_topic", "follow_up_date",
     ]
+
+    /// What makes a file a Nook backup; every other column is optional.
+    static let requiredColumns: Set<String> = ["name", "circle"]
 
     struct ImportSummary: Equatable {
         var connectionsAdded = 0
@@ -54,6 +64,8 @@ enum CSVBackup {
                 connection.customFieldLabel ?? "",
                 connection.customFieldValue ?? "",
                 timestampString(for: connection.createdAt),
+                connection.nudgesMuted ? "true" : "false",
+                connection.lastContactAt.map(timestampString) ?? "",
             ]
             let moments = connection.moments.sorted { $0.date < $1.date }
             if moments.isEmpty {
@@ -77,14 +89,19 @@ enum CSVBackup {
     /// Parses `text` and merges its rows into `context`. Rows that can't be
     /// read (wrong column count, unknown circle, missing name) are counted and
     /// skipped rather than failing the whole import. Saves at the end when
-    /// anything was added, which also re-syncs the notification schedule.
+    /// anything changed, which also re-syncs the notification schedule.
     @discardableResult
     static func importCSV(
         _ text: String, into context: ModelContext, calendar: Calendar = .current
     ) throws -> ImportSummary {
         let rows = parse(text)
-        guard let headerRow = rows.first,
-              headerRow.map(normalized) == header else {
+        guard let headerRow = rows.first else { throw ImportError.unrecognizedHeader }
+        // First occurrence wins should a column appear twice.
+        var columns: [String: Int] = [:]
+        for (index, name) in headerRow.map(normalized).enumerated() where columns[name] == nil {
+            columns[name] = index
+        }
+        guard requiredColumns.isSubset(of: columns.keys) else {
             throw ImportError.unrecognizedHeader
         }
 
@@ -92,18 +109,26 @@ enum CSVBackup {
         // data volumes here (hundreds of connections at most) don't need more.
         var known = (try? context.fetch(FetchDescriptor<Connection>())) ?? []
         var summary = ImportSummary()
+        var updatedExisting = false
 
         for row in rows.dropFirst() {
-            guard row.count == header.count else {
+            // A row narrower or wider than its own header is misaligned
+            // (broken quoting, hand edits) — no column can be trusted.
+            guard row.count == headerRow.count else {
                 if row.contains(where: { !$0.isEmpty }) { summary.rowsSkipped += 1 }
                 continue
             }
-            let name = row[0].trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, let circle = parseCircle(row[1]) else {
+            func field(_ column: String) -> String {
+                columns[column].map { row[$0] } ?? ""
+            }
+
+            let name = field("name").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, let circle = parseCircle(field("circle")) else {
                 summary.rowsSkipped += 1
                 continue
             }
-            let createdAt = parseTimestamp(row[7])
+            let createdAt = parseTimestamp(field("created_at"))
+            let lastContactAt = parseTimestamp(field("last_contact_at"))
 
             let connection: Connection
             if let existing = known.first(where: { candidate in
@@ -112,15 +137,23 @@ enum CSVBackup {
                 } ?? true)
             }) {
                 connection = existing
+                // Vault fields stay as they are, but a later "We've talked"
+                // is a fact like a moment: the newer contact date wins.
+                if let lastContactAt, lastContactAt > (existing.lastContactAt ?? .distantPast) {
+                    existing.lastContactAt = lastContactAt
+                    updatedExisting = true
+                }
             } else {
                 connection = Connection(
                     name: name,
-                    birthday: parseBirthday(row[2], calendar: calendar),
+                    birthday: parseBirthday(field("birthday"), calendar: calendar),
                     circle: circle,
-                    partnerName: optional(row[3]),
-                    howWeMet: optional(row[4]),
-                    customFieldLabel: optional(row[5]),
-                    customFieldValue: optional(row[6]),
+                    partnerName: optional(field("partner")),
+                    howWeMet: optional(field("how_we_met")),
+                    customFieldLabel: optional(field("custom_field_label")),
+                    customFieldValue: optional(field("custom_field_value")),
+                    nudgesMuted: parseBool(field("nudges_muted")),
+                    lastContactAt: lastContactAt,
                     createdAt: createdAt ?? .now
                 )
                 // Ground rule: insert before linking any moment to it.
@@ -129,8 +162,8 @@ enum CSVBackup {
                 summary.connectionsAdded += 1
             }
 
-            guard let momentDate = parseTimestamp(row[8]) else { continue }
-            let content = row[9]
+            guard let momentDate = parseTimestamp(field("moment_date")) else { continue }
+            let content = field("moment_content")
             let alreadyLogged = connection.moments.contains {
                 abs($0.date.timeIntervalSince(momentDate)) < timestampTolerance
                     && $0.content == content
@@ -138,8 +171,8 @@ enum CSVBackup {
             guard !alreadyLogged else { continue }
 
             // The follow-up invariant: topic and date together or not at all.
-            let topic = optional(row[10])
-            let followUpDate = parseTimestamp(row[11])
+            let topic = optional(field("follow_up_topic"))
+            let followUpDate = parseTimestamp(field("follow_up_date"))
             let followUpIsComplete = topic != nil && followUpDate != nil
             let moment = Moment(
                 date: momentDate,
@@ -152,7 +185,7 @@ enum CSVBackup {
             summary.momentsAdded += 1
         }
 
-        if summary.connectionsAdded > 0 || summary.momentsAdded > 0 {
+        if summary.connectionsAdded > 0 || summary.momentsAdded > 0 || updatedExisting {
             context.saveLoggingErrors()
         }
         return summary
@@ -278,6 +311,11 @@ enum CSVBackup {
         if let legacy = legacyCircleNames[value] { return legacy }
         if let rawValue = Int(value) { return Circle(rawValue: rawValue) }
         return nil
+    }
+
+    /// Lenient on purpose — hand-edited files may say "yes" or "1".
+    private static func parseBool(_ raw: String) -> Bool {
+        ["true", "yes", "1"].contains(raw.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
     private static func optional(_ raw: String) -> String? {

@@ -11,12 +11,26 @@ struct SettingsView: View {
     @State private var isImporting = false
     @State private var importMessage: String?
 
-    /// Friendly cadence choices; `nil` means manual-only (no heartbeats).
+    /// Friendly cadence choices; `nil` means Off (no heartbeats).
     private static let intervalOptions: [Int?] = [nil, 7, 14, 30, 60, 90, 180, 365]
 
     var body: some View {
+        @Bindable var settings = settings
         NavigationStack {
             Form {
+                // The master switch, under a header of its own so it doesn't
+                // float above the circles unexplained. Its footer also points
+                // at the per-person mute — muting existed long before anyone
+                // could find it.
+                Section {
+                    Toggle("Check-in nudges", isOn: $settings.checkInNudgesEnabled)
+                        .tint(Color.nookForestGreen)
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("Gentle reminders to reach out, at each circle's rhythm below. Birthdays and follow-ups you planned arrive either way. To quiet one person, use ⋯ on their page.")
+                }
+
                 // One row per circle — color, name, and nudge cadence side by
                 // side — instead of a whole section each; the footer carries
                 // the explanation once.
@@ -33,7 +47,7 @@ struct SettingsView: View {
                         Text("Nudges")
                     }
                 } footer: {
-                    Text("Nook nudges you to reach out at roughly these rhythms — a few days of natural drift keeps it human. Logging a moment resets the clock.")
+                    Text("Nook nudges you to reach out at roughly these rhythms — a few days of natural drift keeps it human. Logging a moment, or answering a nudge with “We've talked”, resets the clock.")
                 }
 
                 Section {
@@ -133,12 +147,14 @@ struct SettingsView: View {
             }
             .labelsHidden()
             .fixedSize()
+            // Keeps its choice while the master switch is off, just inert.
+            .disabled(!settings.checkInNudgesEnabled)
         }
     }
 
     private static func intervalLabel(_ days: Int?) -> String {
         switch days {
-        case nil: return "Manual"
+        case nil: return "Off"
         case 7: return "Weekly"
         case 14: return "Every 2 weeks"
         case 30: return "Monthly"
