@@ -28,7 +28,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Gentle reminders to reach out, at each circle's rhythm below. Birthdays and follow-ups you planned arrive either way. To quiet one person, use ⋯ on their page.")
+                    Text("Gentle reminders to reach out, at each circle's rhythm below. To quiet one person, use ⋯ on their page.")
                 }
 
                 // One row per circle — color, name, and nudge cadence side by

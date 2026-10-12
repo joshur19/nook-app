@@ -26,8 +26,6 @@ struct NewConnectionSheet: View {
                         .font(.nookHeadline(size: 20))
                         .foregroundStyle(Color.nookForestGreen)
                         .submitLabel(.done)
-                } footer: {
-                    Text("Only the name is required.")
                 }
 
                 // Asked as a question about the relationship, with what each

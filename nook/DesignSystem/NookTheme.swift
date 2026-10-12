@@ -5,8 +5,8 @@ enum NookTheme {
     static let cardCornerRadius: CGFloat = 24
 
     /// Bottom scroll-content margin that keeps the last row clear of the
-    /// floating tab bar (bar ≈ 72pt tall + 8pt bottom padding).
-    static let tabBarClearance: CGFloat = 96
+    /// floating tab bar (bar ≈ 64pt tall + 8pt bottom padding).
+    static let tabBarClearance: CGFloat = 88
 }
 
 extension Color {

@@ -49,6 +49,7 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = .home
     @State private var activeSheet: ActiveSheet?
     @State private var homePath: [Connection] = []
+    @State private var isAddMenuOpen = false
 
     @Query private var connections: [Connection]
 
@@ -79,13 +80,31 @@ struct ContentView: View {
                     .allowsHitTesting(selectedTab == .settings)
             }
 
+            // While the Add menu is open, a tap anywhere else closes it; the
+            // light dim says so and keeps the list from being scrolled or
+            // tapped underneath.
+            if isAddMenuOpen {
+                Color.black.opacity(0.1)
+                    .ignoresSafeArea()
+                    .onTapGesture { isAddMenuOpen = false }
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
+
             BottomBar(
                 selectedTab: $selectedTab,
+                isAddMenuOpen: $isAddMenuOpen,
                 canAddMoment: !connections.isEmpty,
                 detailConnection: detailConnection,
                 onAdd: { activeSheet = $0 },
                 onNewMoment: { activeSheet = .newMoment($0) }
             )
+        }
+        .animation(.spring(duration: 0.3, bounce: 0.2), value: isAddMenuOpen)
+        // Whatever opens a sheet (the menu itself, or a route from outside)
+        // also closes the menu.
+        .onChange(of: activeSheet?.id) { _, id in
+            if id != nil { isAddMenuOpen = false }
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -154,36 +173,80 @@ struct ContentView: View {
 /// it morphs into one long "New Moment" button. Tabs make no sense mid-stack
 /// (switching away and back used to strand you on the detail view), and the
 /// bottom of the screen is where a log button belongs for one-handed use.
+///
+/// The bar hugs its items. The + only belongs with the journal: on Settings
+/// the bar is just the two tabs, and the + springs back in between them on
+/// the way back. Its menu rises above it as two capsules — the system `Menu`
+/// grew out of the button and covered the bar.
 private struct BottomBar: View {
     @Binding var selectedTab: AppTab
+    @Binding var isAddMenuOpen: Bool
     let canAddMoment: Bool
     let detailConnection: Connection?
     let onAdd: (ActiveSheet) -> Void
     let onNewMoment: (Connection) -> Void
 
+    /// Both tabs share one width so the + sits dead center; it grows with
+    /// Dynamic Type up to a cap that keeps the bar on screen.
+    @ScaledMetric(relativeTo: .caption2) private var tabWidth: CGFloat = 90
+    /// The detail state's button keeps its own, slimmer height — the bar
+    /// morphs to it rather than stretching the tab bar's.
+    @ScaledMetric(relativeTo: .headline) private var newMomentHeight: CGFloat = 54
+
     private var isDetail: Bool { detailConnection != nil }
+    private var showsAdd: Bool { selectedTab == .home }
 
     var body: some View {
-        ZStack {
-            if let connection = detailConnection {
-                newMomentButton(for: connection)
-            } else {
-                tabBar
+        VStack(spacing: 12) {
+            if isAddMenuOpen {
+                AddMenu(canAddMoment: canAddMoment) { sheet in
+                    isAddMenuOpen = false
+                    onAdd(sheet)
+                }
+                .transition(
+                    .scale(scale: 0.5, anchor: .bottom)
+                        .combined(with: .offset(y: 24))
+                        .combined(with: .opacity)
+                )
             }
+            bar
         }
-        // One capsule shared by both states (contents crossfade over it), so
-        // the switch reads as the bar morphing rather than being swapped out.
-        .background {
-            ZStack {
-                GlassCapsule().opacity(isDetail ? 0 : 1)
-                Capsule()
-                    .fill(Color.nookForestGreen)
-                    .opacity(isDetail ? 1 : 0)
-            }
-        }
-        .padding(.horizontal, isDetail ? 24 : 44)
         .padding(.bottom, 8)
-        .animation(.spring(duration: 0.35), value: isDetail)
+        // While the menu is open, VoiceOver stays on it and the bar, and the
+        // escape gesture closes it like a tap outside does.
+        .accessibilityAddTraits(isAddMenuOpen ? .isModal : [])
+        .accessibilityAction(.escape) { isAddMenuOpen = false }
+        .sensoryFeedback(.impact(weight: .light), trigger: isAddMenuOpen) { _, isOpen in isOpen }
+    }
+
+    private var bar: some View {
+        tabBar
+            .opacity(isDetail ? 0 : 1)
+            .allowsHitTesting(!isDetail)
+            .accessibilityHidden(isDetail)
+            // The detail state stretches the same capsule to full width; the
+            // button lives in an overlay so it never sizes the bar itself.
+            .frame(maxWidth: isDetail ? .infinity : nil)
+            .frame(height: isDetail ? newMomentHeight : nil)
+            .overlay {
+                if let connection = detailConnection {
+                    newMomentButton(for: connection)
+                        .transition(.opacity)
+                }
+            }
+            // One capsule shared by both states (contents crossfade over it),
+            // so the switch reads as the bar morphing rather than being swapped out.
+            .background {
+                ZStack {
+                    GlassCapsule(tint: 0.2).opacity(isDetail ? 0 : 1)
+                    Capsule()
+                        .fill(Color.nookForestGreen)
+                        .opacity(isDetail ? 1 : 0)
+                }
+            }
+            .padding(.horizontal, isDetail ? 24 : 0)
+            .animation(.spring(duration: 0.35), value: isDetail)
+            .animation(.bouncy(duration: 0.4), value: showsAdd)
     }
 
     private func newMomentButton(for connection: Connection) -> some View {
@@ -193,54 +256,50 @@ private struct BottomBar: View {
             Label("New Moment", systemImage: "plus.bubble.fill")
                 .font(.headline)
                 .foregroundStyle(Color.nookCream)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Capsule())
         }
-        .transition(.opacity)
         .accessibilityLabel("Log a new moment")
     }
 
     private var tabBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             tabButton(icon: "house", filledIcon: "house.fill", label: "Connections", isSelected: selectedTab == .home) {
+                isAddMenuOpen = false
                 selectedTab = .home
             }
 
-            Menu {
-                Button {
-                    onAdd(.newMoment(nil))
-                } label: {
-                    Label("New Moment", systemImage: "plus.bubble")
-                }
-                .disabled(!canAddMoment)
-
-                Button {
-                    onAdd(.newConnection)
-                } label: {
-                    Label("New Connection", systemImage: "person.badge.plus")
-                }
-            } label: {
-                // A filled, bordered circle with no caption: reads as a
-                // button living in the bar, not a third tab — the tabs own
-                // the green selection tint, so this stays visually distinct.
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Color.nookCream)
-                    .frame(width: 48, height: 48)
-                    .background(SwiftUI.Circle().fill(Color.nookForestGreen))
-                    .overlay(SwiftUI.Circle().strokeBorder(Color.nookCream, lineWidth: 2))
-                    .frame(maxWidth: .infinity)
+            if showsAdd {
+                addButton
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
             }
-            .accessibilityLabel("Add")
 
             tabButton(icon: "gearshape", filledIcon: "gearshape.fill", label: "Settings", isSelected: selectedTab == .settings) {
+                isAddMenuOpen = false
                 selectedTab = .settings
             }
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 8)
-        .transition(.opacity)
+        .padding(6)
+    }
+
+    private var addButton: some View {
+        Button {
+            isAddMenuOpen.toggle()
+        } label: {
+            // A filled, bordered circle with no caption: reads as a button
+            // living in the bar, not a third tab — the tabs own the green
+            // selection tint, so this stays visually distinct. It turns into
+            // an × while its menu is open.
+            Image(systemName: "plus")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(Color.nookCream)
+                .rotationEffect(.degrees(isAddMenuOpen ? 45 : 0))
+                .frame(width: 52, height: 52)
+                .background(SwiftUI.Circle().fill(Color.nookForestGreen))
+                .overlay(SwiftUI.Circle().strokeBorder(Color.nookCream, lineWidth: 2))
+                .padding(.horizontal, 7)
+        }
+        .accessibilityLabel(isAddMenuOpen ? "Close" : "Add")
     }
 
     @ViewBuilder
@@ -252,24 +311,108 @@ private struct BottomBar: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: isSelected ? filledIcon : icon)
-                    .font(.title3)
-                Text(label)
-                    .font(.caption2)
+            // Selected and unselected are two whole labels that fade into
+            // each other, each flattened into one layer: fading only the icon
+            // (or swapping its symbol) let it lag behind its caption while
+            // the bar resized around the + coming and going.
+            ZStack {
+                tabLabel(icon: icon, label: label)
+                    .foregroundStyle(Color.secondary)
+                    .compositingGroup()
+                    .opacity(isSelected ? 0 : 1)
+                tabLabel(icon: filledIcon, label: label)
+                    .foregroundStyle(Color.nookForestGreen)
+                    .compositingGroup()
+                    .opacity(isSelected ? 1 : 0)
             }
-            .foregroundStyle(isSelected ? Color.nookForestGreen : Color.secondary)
-            .frame(maxWidth: .infinity)
+            .frame(width: min(tabWidth, 120), height: 52)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func tabLabel(icon: String, label: String) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: icon)
+                .font(.title2)
+            Text(label)
+                .font(.caption2)
+                .lineLimit(1)
         }
     }
 }
 
-// Liquid Glass on iOS 26+, thinMaterial capsule on earlier versions
+/// The Add menu: two capsules stacked above the +, New Moment nearest the
+/// thumb. Equal widths with icons in one column, like a menu's rows.
+private struct AddMenu: View {
+    let canAddMoment: Bool
+    let onSelect: (ActiveSheet) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            item("New Connection", systemImage: "person.badge.plus", sheet: .newConnection)
+            item("New Moment", systemImage: "plus.bubble", sheet: .newMoment(nil))
+                // Nobody to attribute a moment to yet.
+                .disabled(!canAddMoment)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func item(_ title: String, systemImage: String, sheet: ActiveSheet) -> some View {
+        Button {
+            onSelect(sheet)
+        } label: {
+            MenuCapsuleLabel(title: title, systemImage: systemImage)
+        }
+        .buttonStyle(PressScaleButtonStyle())
+    }
+}
+
+private struct MenuCapsuleLabel: View {
+    let title: String
+    let systemImage: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Label {
+            Text(title)
+                .foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: systemImage)
+                .foregroundStyle(Color.nookForestGreen)
+        }
+        .font(.body.weight(.medium))
+        .opacity(isEnabled ? 1 : 0.35)
+        .padding(.horizontal, 22)
+        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+        .background(GlassCapsule())
+        .contentShape(Capsule())
+    }
+}
+
+/// A light press-down for the menu capsules, the same on every iOS version.
+private struct PressScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.spring(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+/// Liquid Glass on iOS 26+, tinted cream: plain `.regular` glass lets the
+/// rows beneath show through as a dark smear (iOS 27 renders it no
+/// differently, and its SDK adds no denser variant). The tint sets how much
+/// shows: the bar keeps some see-through glass, the menu capsules — labels
+/// sitting right on list rows — tint more. thinMaterial capsule on earlier
+/// versions.
 private struct GlassCapsule: View {
+    var tint: Double = 0.7
+
     var body: some View {
         if #available(iOS 26, *) {
             Color.clear
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(.regular.tint(Color.nookCream.opacity(tint)), in: Capsule())
         } else {
             Capsule()
                 .fill(.thinMaterial)

@@ -37,7 +37,10 @@ struct ConnectionDetailView: View {
             // timeline is the other natural way to put the keyboard away.
             .scrollDismissesKeyboard(.interactively)
         }
-        .navigationTitle(connection.name)
+        // No title: the Vault's serif name heads the page, and a centered
+        // copy above it was redundant ("Nook" there read twice on iOS 17–25,
+        // next to the "‹ Nook" back button). Inline keeps the bar slim
+        // instead of inheriting Home's empty large-title band.
         .navigationBarTitleDisplayMode(.inline)
         // "New Moment" lives in the floating bottom bar (ContentView), which
         // morphs from tab bar to log button while this view is on the stack.
