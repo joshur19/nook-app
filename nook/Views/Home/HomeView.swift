@@ -7,13 +7,19 @@ struct HomeView: View {
     @Binding var path: [Connection]
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(CircleSettings.self) private var circleSettings
+    @Environment(BackupStatus.self) private var backupStatus
     @Query(sort: \Connection.name, order: .forward)
     private var connections: [Connection]
 
     @State private var isPresentingNewConnection = false
     @State private var connectionToDelete: Connection?
     @State private var isConfirmingDelete = false
+    @State private var exportDocument: CSVDocument?
+    /// "Now" for the backup card. Refreshed whenever the app comes forward:
+    /// the body alone doesn't re-run as days pass with Nook in the background.
+    @State private var now = Date.now
 
     private var groupedConnections: [(circle: Circle, items: [Connection])] {
         Circle.allCases.compactMap { circle in
@@ -42,6 +48,10 @@ struct HomeView: View {
             }
             .sheet(isPresented: $isPresentingNewConnection) {
                 NewConnectionSheet()
+            }
+            .journalExporter(document: $exportDocument)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { now = .now }
             }
             .alert(
                 "Delete connection?",
@@ -88,6 +98,18 @@ struct HomeView: View {
 
     private var listContent: some View {
         List {
+            if backupStatus.isReminderDue(for: connections, now: now) {
+                Section {
+                    BackupReminderCard(
+                        lastExportAt: backupStatus.lastExportAt,
+                        onBackUp: { exportDocument = .journal(in: modelContext) },
+                        onDismiss: { withAnimation { backupStatus.dismissReminder() } }
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+
             ForEach(groupedConnections, id: \.circle.id) { group in
                 Section {
                     ForEach(group.items) { connection in
@@ -135,5 +157,6 @@ struct HomeView: View {
     HomeView(path: .constant([]))
         .modelContainer(SampleData.previewContainer())
         .environment(CircleSettings())
+        .environment(BackupStatus())
 }
 

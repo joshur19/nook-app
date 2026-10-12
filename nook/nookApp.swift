@@ -18,6 +18,7 @@ struct NookApp: App {
             ContentView()
                 .preferredColorScheme(.light)
                 .environment(appDelegate.circleSettings)
+                .environment(appDelegate.backupStatus)
                 .environment(appDelegate.scheduler)
                 .environment(appDelegate.router)
         }
@@ -40,6 +41,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }()
     let circleSettings = CircleSettings()
+    let backupStatus = BackupStatus()
     let scheduler = NotificationScheduler()
     let router = AppRouter()
     /// Held strongly here: the notification center keeps its delegate weakly.

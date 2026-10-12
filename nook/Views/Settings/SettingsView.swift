@@ -4,10 +4,10 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(CircleSettings.self) private var settings
+    @Environment(BackupStatus.self) private var backupStatus
     @Environment(\.modelContext) private var modelContext
 
     @State private var exportDocument: CSVDocument?
-    @State private var isExporting = false
     @State private var isImporting = false
     @State private var importMessage: String?
 
@@ -51,24 +51,22 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button("Export CSV", action: beginExport)
+                    LabeledContent("Last backup", value: lastBackupText)
+                    Button("Export CSV") { exportDocument = .journal(in: modelContext) }
                     Button("Import CSV") { isImporting = true }
                 } header: {
                     Text("Backup")
                 } footer: {
-                    Text("Your journal as a single CSV file. It never leaves this device unless you share it; importing adds what's missing and never duplicates.")
+                    // Nook is local-only: this file is the one copy that
+                    // survives a lost phone or a deleted app.
+                    Text("Your whole journal as one CSV file. Keep it somewhere off this iPhone, like iCloud Drive. Your iPhone's iCloud backup includes Nook as well, but deleting the app deletes the journal. Importing adds what's missing and never duplicates.")
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Color.nookCream.ignoresSafeArea())
             .contentMargins(.bottom, NookTheme.tabBarClearance, for: .scrollContent)
             .navigationTitle("Settings")
-            .fileExporter(
-                isPresented: $isExporting,
-                document: exportDocument,
-                contentType: .commaSeparatedText,
-                defaultFilename: Self.exportFilename()
-            ) { _ in }
+            .journalExporter(document: $exportDocument)
             .fileImporter(
                 isPresented: $isImporting,
                 allowedContentTypes: [.commaSeparatedText, .plainText]
@@ -91,10 +89,8 @@ struct SettingsView: View {
 
     // MARK: - Backup
 
-    private func beginExport() {
-        let connections = (try? modelContext.fetch(FetchDescriptor<Connection>())) ?? []
-        exportDocument = CSVDocument(text: CSVBackup.export(connections))
-        isExporting = true
+    private var lastBackupText: String {
+        backupStatus.lastExportAt?.formatted(date: .abbreviated, time: .omitted) ?? "Never"
     }
 
     private func handleImport(_ result: Result<URL, Error>) {
@@ -108,12 +104,6 @@ struct SettingsView: View {
         } catch {
             importMessage = "Couldn't read that file. Make sure it's a CSV exported from Nook."
         }
-    }
-
-    private static func exportFilename() -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        return "Nook Backup \(formatter.string(from: .now))"
     }
 
     private static func importMessage(for summary: CSVBackup.ImportSummary) -> String {
@@ -218,28 +208,8 @@ struct SettingsView: View {
     }
 }
 
-/// Thin `FileDocument` wrapper so `fileExporter` can hand the CSV to Files,
-/// AirDrop, iCloud Drive — wherever the user points it.
-struct CSVDocument: FileDocument {
-    static let readableContentTypes: [UTType] = [.commaSeparatedText]
-
-    var text: String
-
-    init(text: String) {
-        self.text = text
-    }
-
-    init(configuration: ReadConfiguration) throws {
-        let data = configuration.file.regularFileContents ?? Data()
-        text = String(decoding: data, as: UTF8.self)
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(text.utf8))
-    }
-}
-
 #Preview {
     SettingsView()
         .environment(CircleSettings())
+        .environment(BackupStatus())
 }

@@ -1782,3 +1782,111 @@ struct CSVBackupTests {
         #expect(moment.followUpDate == nil)
     }
 }
+
+// MARK: - Backup awareness
+
+@MainActor
+@Suite(.sharedStore)
+struct BackupStatusTests {
+
+    private let calendar = Calendar.current
+    private let now = Date(timeIntervalSince1970: 1_790_000_000)
+
+    private func daysAgo(_ count: Int) -> Date {
+        calendar.date(byAdding: .day, value: -count, to: now)!
+    }
+
+    /// A connection added `addedDaysAgo`, with one moment per entry in
+    /// `momentsDaysAgo`.
+    private func connection(
+        in context: ModelContext, addedDaysAgo: Int, momentsDaysAgo: [Int] = []
+    ) -> Connection {
+        let connection = Connection(name: "Maya", circle: .frequent, createdAt: daysAgo(addedDaysAgo))
+        context.insert(connection)
+        for days in momentsDaysAgo {
+            context.insert(Moment(date: daysAgo(days), content: "Coffee", connection: connection))
+        }
+        return connection
+    }
+
+    @Test func emptyJournalNeverAsks() {
+        let status = BackupStatus(defaults: makeIsolatedDefaults())
+        #expect(!status.isReminderDue(for: [], now: now, calendar: calendar))
+    }
+
+    /// Never exported: everything is unbacked, and the card waits until the
+    /// journal is a month old.
+    @Test func neverExportedJournalAsksOnceItIsAMonthOld() throws {
+        let context = try TestStore.freshContext()
+        let status = BackupStatus(defaults: makeIsolatedDefaults())
+
+        let young = connection(in: context, addedDaysAgo: 29, momentsDaysAgo: [1])
+        #expect(!status.isReminderDue(for: [young], now: now, calendar: calendar))
+
+        let month = connection(in: context, addedDaysAgo: 30)
+        #expect(status.isReminderDue(for: [young, month], now: now, calendar: calendar))
+    }
+
+    @Test func oldExportWithNothingNewDoesNotAsk() throws {
+        let context = try TestStore.freshContext()
+        let status = BackupStatus(defaults: makeIsolatedDefaults())
+        let maya = connection(in: context, addedDaysAgo: 200, momentsDaysAgo: [100, 60])
+        status.recordExport(at: daysAgo(50))
+
+        #expect(!status.isReminderDue(for: [maya], now: now, calendar: calendar))
+    }
+
+    @Test func momentAfterAMonthOldExportAsks() throws {
+        let context = try TestStore.freshContext()
+        let status = BackupStatus(defaults: makeIsolatedDefaults())
+        let maya = connection(in: context, addedDaysAgo: 200, momentsDaysAgo: [100, 3])
+
+        status.recordExport(at: daysAgo(29))
+        #expect(!status.isReminderDue(for: [maya], now: now, calendar: calendar))
+
+        status.recordExport(at: daysAgo(30))
+        #expect(status.isReminderDue(for: [maya], now: now, calendar: calendar))
+    }
+
+    /// Someone added since the export is new data too, even before their
+    /// first moment.
+    @Test func connectionAddedAfterTheExportAsks() throws {
+        let context = try TestStore.freshContext()
+        let status = BackupStatus(defaults: makeIsolatedDefaults())
+        let maya = connection(in: context, addedDaysAgo: 200, momentsDaysAgo: [100])
+        status.recordExport(at: daysAgo(40))
+        #expect(!status.isReminderDue(for: [maya], now: now, calendar: calendar))
+
+        let alex = connection(in: context, addedDaysAgo: 5)
+        #expect(status.isReminderDue(for: [maya, alex], now: now, calendar: calendar))
+    }
+
+    /// Dismissing snoozes the card for the same month-long interval.
+    @Test func dismissingSnoozesForAMonth() throws {
+        let context = try TestStore.freshContext()
+        let status = BackupStatus(defaults: makeIsolatedDefaults())
+        let maya = connection(in: context, addedDaysAgo: 200, momentsDaysAgo: [2])
+        status.recordExport(at: daysAgo(90))
+        #expect(status.isReminderDue(for: [maya], now: now, calendar: calendar))
+
+        status.dismissReminder(at: daysAgo(10))
+        #expect(!status.isReminderDue(for: [maya], now: now, calendar: calendar))
+
+        status.dismissReminder(at: daysAgo(30))
+        #expect(status.isReminderDue(for: [maya], now: now, calendar: calendar))
+    }
+
+    @Test func persistsAcrossLaunches() {
+        let defaults = makeIsolatedDefaults()
+        let fresh = BackupStatus(defaults: defaults)
+        #expect(fresh.lastExportAt == nil)
+        #expect(fresh.reminderDismissedAt == nil)
+
+        fresh.recordExport(at: daysAgo(3))
+        fresh.dismissReminder(at: daysAgo(1))
+
+        let reloaded = BackupStatus(defaults: defaults)
+        #expect(reloaded.lastExportAt == daysAgo(3))
+        #expect(reloaded.reminderDismissedAt == daysAgo(1))
+    }
+}

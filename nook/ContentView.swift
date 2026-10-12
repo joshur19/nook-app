@@ -282,6 +282,7 @@ private struct GlassCapsule: View {
     ContentView()
         .modelContainer(SampleData.previewContainer())
         .environment(CircleSettings())
+        .environment(BackupStatus())
         .environment(NotificationScheduler())
         .environment(AppRouter())
 }
