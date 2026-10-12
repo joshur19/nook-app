@@ -41,7 +41,8 @@ struct NudgeHistory: Codable, Equatable {
 ///   A heartbeat due on or after the follow-up's day is redundant and dropped.
 /// - **Birthdays:** the next occurrence of `connection.birthday`, independent
 ///   of the heartbeat/milestone pick — except a heartbeat landing on the
-///   birthday itself is dropped as redundant.
+///   birthday itself is dropped as redundant. Only month and day matter
+///   here; a known `birthYear` just puts the age into the banner.
 ///
 /// The heartbeat anchors to `lastInteractionDate`, so logging a moment (or a
 /// "We've talked") resets the interval — and because anchors differ per
@@ -148,12 +149,14 @@ struct RhythmEngine {
     /// that day is enough, and the birthday is the better one. A follow-up
     /// survives that collision; its topic is concrete.
     func reminders(for connection: Connection, from now: Date) -> [Reminder] {
-        let birthday = nextBirthday(for: connection, from: now).map {
+        let birthday = nextBirthday(for: connection, from: now).map { date in
             // Title only — an empty body renders as a single-line notification.
             Reminder(
-                date: $0,
+                date: date,
                 type: .birthday,
-                title: "It's \(connection.name)'s birthday today!",
+                title: Self.birthdayTitle(
+                    name: connection.name, turning: connection.age(at: date, calendar: calendar)
+                ),
                 message: ""
             )
         }
@@ -254,6 +257,14 @@ struct RhythmEngine {
         case 2: return "A small message might make \(name)'s day."
         default: return "It might be a nice time to reach out to \(name)."
         }
+    }
+
+    /// "Maya turns 36 today!" when the birth year is known, else the plain
+    /// greeting. An age below 1 means the year is wrong or it's the birth
+    /// itself — nothing to celebrate in a banner.
+    static func birthdayTitle(name: String, turning age: Int?) -> String {
+        guard let age, age > 0 else { return "It's \(name)'s birthday today!" }
+        return "\(name) turns \(age) today!"
     }
 
     /// Picks the phrasing per (connection, target day) — stable across

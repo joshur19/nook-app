@@ -99,14 +99,19 @@ struct ConnectionPersistenceTests {
     @Test func savesAndFetchesConnection() throws {
         let context = try TestStore.freshContext()
 
+        let fields = [
+            CustomField(label: "Favorite tea", value: "Oolong"),
+            CustomField(label: "Kids", value: "Mia, Tom"),
+            CustomField(label: "Allergies", value: "Peanuts"),
+        ]
         let connection = Connection(
             name: "Alex",
             birthday: Date(timeIntervalSince1970: 0),
+            birthYear: 1990,
             circle: .frequent,
             partnerName: "Sam",
             howWeMet: "College roommate",
-            customFieldLabel: "Favorite tea",
-            customFieldValue: "Oolong"
+            customFields: fields
         )
         context.insert(connection)
         try context.save()
@@ -117,6 +122,9 @@ struct ConnectionPersistenceTests {
         #expect(saved.name == "Alex")
         #expect(saved.circle == .frequent)
         #expect(saved.partnerName == "Sam")
+        #expect(saved.birthYear == 1990)
+        #expect(saved.customFields == fields)
+        // Slot 1 keeps its original attributes, so old stores migrate as is.
         #expect(saved.customFieldLabel == "Favorite tea")
         #expect(saved.customFieldValue == "Oolong")
     }
@@ -742,6 +750,40 @@ struct RhythmEngineTests {
         #expect(types.contains(.birthday))
         #expect(types.count == 2)
     }
+
+    @Test func knownBirthYearPutsTheAgeInTheBanner() throws {
+        let connection = Connection(
+            name: "Maya", birthday: try birthday(daysFromNow: 40), birthYear: 1990, circle: .inner
+        )
+        let reminder = try #require(
+            makeEngine().reminders(for: connection, from: now).first { $0.type == .birthday }
+        )
+        let turning = Calendar.current.component(.year, from: reminder.date) - 1990
+        #expect(reminder.title == "Maya turns \(turning) today!")
+        #expect(reminder.message.isEmpty)
+    }
+
+    @Test func birthdayTitleFallsBackWithoutAPlausibleAge() {
+        #expect(RhythmEngine.birthdayTitle(name: "Maya", turning: nil) == "It's Maya's birthday today!")
+        #expect(RhythmEngine.birthdayTitle(name: "Maya", turning: 0) == "It's Maya's birthday today!")
+        #expect(RhythmEngine.birthdayTitle(name: "Maya", turning: 36) == "Maya turns 36 today!")
+    }
+
+    /// A Feb 29 birthday is celebrated on Mar 1 in common years — and that's
+    /// the day the age goes up.
+    @Test func leapDayBirthdayTurnsOlderOnMarchFirstInCommonYears() throws {
+        let calendar = Calendar.current
+        let leapDay = try #require(BirthdayDate.storageDate(month: 2, day: 29))
+        let connection = Connection(name: "Leo", birthday: leapDay, birthYear: 2000, circle: .inner)
+        let january = try #require(calendar.date(from: DateComponents(year: 2027, month: 1, day: 10)))
+
+        let reminder = try #require(
+            makeEngine().reminders(for: connection, from: january).first { $0.type == .birthday }
+        )
+        let day = calendar.dateComponents([.month, .day], from: reminder.date)
+        #expect(day.month == 3 && day.day == 1)
+        #expect(reminder.title == "Leo turns 27 today!")
+    }
 }
 
 // MARK: - Circle
@@ -801,6 +843,22 @@ struct CircleSettingsTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
+    }
+
+    /// The New Connection sheet says what each circle makes Nook do, from
+    /// the cadence that's actually in effect.
+    @Test func nudgeSummaryDescribesTheEffectiveCadence() throws {
+        let settings = CircleSettings(defaults: try isolatedDefaults())
+        #expect(settings.nudgeSummary(for: .inner) == "No check-in nudges")
+        #expect(settings.nudgeSummary(for: .frequent) == "Nook nudges you about once a month")
+        #expect(settings.nudgeSummary(for: .distant) == "Nook nudges you about every 3 months")
+        #expect(settings.nudgeSummary(for: .acquaintance) == "Nook nudges you about once a year")
+
+        settings.distantIntervalDays = 14
+        #expect(settings.nudgeSummary(for: .distant) == "Nook nudges you about every 2 weeks")
+        settings.checkInNudgesEnabled = false
+        #expect(settings.nudgeSummary(for: .distant) == "No check-in nudges")
+        #expect(CircleSettings.nudgeSummary(days: 45) == "Nook nudges you about every 45 days")
     }
 
     @Test func labelFallsBackToDefaultWhenCleared() throws {
@@ -1549,11 +1607,15 @@ struct CSVBackupTests {
         let maya = Connection(
             name: "Maya \"M\", the 1st",
             birthday: birthday,
+            birthYear: 1988,
             circle: .inner,
             partnerName: "Sam",
             howWeMet: "book club,\nback row",
-            customFieldLabel: "Kids",
-            customFieldValue: "Two",
+            customFields: [
+                CustomField(label: "Kids", value: "Two"),
+                CustomField(label: "Allergies", value: "Nuts, \"all\" of them"),
+                CustomField(label: "Tea", value: "Oolong\nno sugar"),
+            ],
             nudgesMuted: true,
             lastContactAt: Date(timeIntervalSinceReferenceDate: 725_000_000.5),
             createdAt: Date(timeIntervalSinceReferenceDate: 700_000_000.123)
@@ -1600,8 +1662,12 @@ struct CSVBackupTests {
         #expect(maya.name == "Maya \"M\", the 1st")
         #expect(maya.partnerName == "Sam")
         #expect(maya.howWeMet == "book club,\nback row")
-        #expect(maya.customFieldLabel == "Kids")
-        #expect(maya.customFieldValue == "Two")
+        #expect(maya.customFields == [
+            CustomField(label: "Kids", value: "Two"),
+            CustomField(label: "Allergies", value: "Nuts, \"all\" of them"),
+            CustomField(label: "Tea", value: "Oolong\nno sugar"),
+        ])
+        #expect(maya.birthYear == 1988)
         #expect(maya.nudgesMuted)
         let lastContact = try #require(maya.lastContactAt)
         #expect(abs(lastContact.timeIntervalSinceReferenceDate - 725_000_000.5) < 0.01)
@@ -1618,6 +1684,8 @@ struct CSVBackupTests {
         #expect(messy.content == "Said \"see you soon\",\nthen left early.")
 
         #expect(alex.name == "Alex")
+        #expect(alex.birthday == nil && alex.birthYear == nil)
+        #expect(alex.customFields.allSatisfy { $0.isBlank })
         #expect(alex.moments.isEmpty)
         #expect(!alex.nudgesMuted)
         #expect(alex.lastContactAt == nil)
@@ -1705,6 +1773,8 @@ struct CSVBackupTests {
         #expect(maya.circle == .frequent)
         #expect(maya.partnerName == "Sam")
         #expect(maya.customFieldValue == "Two")
+        #expect(maya.customFields.dropFirst().allSatisfy { $0.isBlank })
+        #expect(maya.birthYear == nil)
         #expect(!maya.nudgesMuted)
         #expect(maya.lastContactAt == nil)
         #expect(maya.moments.first?.followUpTopic == "How was Lisbon?")
@@ -1780,6 +1850,242 @@ struct CSVBackupTests {
         let moment = try #require(try context.fetch(FetchDescriptor<Moment>()).first)
         #expect(moment.followUpTopic == nil)
         #expect(moment.followUpDate == nil)
+    }
+
+    /// A known birth year travels as "yyyy-MM-dd"; without one the column
+    /// stays "MM-dd", like every backup before birth years.
+    @Test func birthdayColumnCarriesTheYearOnlyWhenKnown() throws {
+        let birthday = try #require(BirthdayDate.storageDate(month: 3, day: 14))
+        let csv = CSVBackup.export([
+            Connection(name: "Maya", birthday: birthday, birthYear: 1990, circle: .frequent,
+                       createdAt: Date(timeIntervalSinceReferenceDate: 700_000_000)),
+            Connection(name: "Alex", birthday: birthday, circle: .frequent,
+                       createdAt: Date(timeIntervalSinceReferenceDate: 700_000_001)),
+        ])
+        let rows = CSVBackup.parse(csv)
+        let column = try #require(rows.first?.firstIndex(of: "birthday"))
+        #expect(rows[1][column] == "1990-03-14")
+        #expect(rows[2][column] == "03-14")
+    }
+
+    @Test func birthYearsImportOnlyWhenTheyFitTheDay() throws {
+        let context = try TestStore.freshContext()
+        let csv = "name,circle,birthday\n"
+            + "Maya,often,1990-03-14\n"     // year known
+            + "Alex,often,03-14\n"          // year-less, like every older backup
+            + "Sam,often,1999-02-29\n"      // no Feb 29 in 1999: year dropped, day kept
+            + "Ana,often,13-45\n"           // no such day: no birthday at all
+
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary.connectionsAdded == 4)
+        let byName = Dictionary(
+            uniqueKeysWithValues: try context.fetch(FetchDescriptor<Connection>()).map { ($0.name, $0) }
+        )
+        #expect(byName["Maya"]?.birthYear == 1990)
+        #expect(byName["Alex"]?.birthday != nil)
+        #expect(byName["Alex"]?.birthYear == nil)
+        let sam = try #require(byName["Sam"])
+        #expect(sam.birthYear == nil)
+        let samDay = calendar.dateComponents([.month, .day], from: try #require(sam.birthday))
+        #expect(samDay.month == 2 && samDay.day == 29)
+        #expect(byName["Ana"]?.birthday == nil)
+    }
+
+    /// Custom-field columns resolve by name like the rest, and a gap in the
+    /// file closes up instead of leaving an empty row.
+    @Test func customFieldColumnsImportAndCloseUpGaps() throws {
+        let context = try TestStore.freshContext()
+        let csv = "name,circle,custom_field_label,custom_field_value,custom_field_3_label,custom_field_3_value\n"
+            + "Maya,often,Kids,Two,Tea,Oolong\n"
+
+        try CSVBackup.importCSV(csv, into: context)
+        let maya = try #require(try context.fetch(FetchDescriptor<Connection>()).first)
+        #expect(maya.customFields == [
+            CustomField(label: "Kids", value: "Two"),
+            CustomField(label: "Tea", value: "Oolong"),
+            CustomField(),
+        ])
+    }
+}
+
+// MARK: - Custom fields
+
+@MainActor
+struct CustomFieldTests {
+
+    @Test func slotsPadToTheMaximumAndDropExtras() {
+        #expect(CustomField.slots([]) == Array(repeating: CustomField(), count: CustomField.maxCount))
+        let four = (1...4).map { CustomField(label: "L\($0)", value: "V\($0)") }
+        #expect(CustomField.slots(four) == Array(four.prefix(3)))
+    }
+
+    @Test func compactingMovesFilledRowsUpOverEmptiedOnes() {
+        let fields = [
+            CustomField(label: "Kids", value: "Two"),
+            CustomField(label: "  ", value: nil), // emptied, a stray space left
+            CustomField(label: "Tea", value: "Oolong"),
+        ]
+        #expect(CustomField.compacted(fields) == [
+            CustomField(label: "Kids", value: "Two"),
+            CustomField(label: "Tea", value: "Oolong"),
+            CustomField(),
+        ])
+    }
+
+    /// Only rows blank on both sides close up; a half-filled one is kept.
+    @Test func halfFilledRowsSurviveCompaction() {
+        let fields = [
+            CustomField(),
+            CustomField(label: nil, value: "kept"),
+            CustomField(label: "Label only", value: nil),
+        ]
+        #expect(CustomField.compacted(fields) == [
+            CustomField(label: nil, value: "kept"),
+            CustomField(label: "Label only", value: nil),
+            CustomField(),
+        ])
+    }
+
+    /// Once editing ends, a row left without a label goes — its value was
+    /// hidden already — and the rows below move up.
+    @Test func tidyingRemovesUnnamedRows() {
+        let fields = [
+            CustomField(label: nil, value: "hidden once the label was cleared"),
+            CustomField(label: "Kids", value: nil),
+            CustomField(label: "Tea", value: "Oolong"),
+        ]
+        #expect(CustomField.tidied(fields) == [
+            CustomField(label: "Kids", value: nil),
+            CustomField(label: "Tea", value: "Oolong"),
+            CustomField(),
+        ])
+    }
+
+    @Test func whitespaceNeitherNamesNorFillsARow() {
+        #expect(!CustomField(label: "   ").isNamed)
+        #expect(CustomField(label: "Kids").isNamed)
+        #expect(CustomField(label: " ", value: "\n").isBlank)
+    }
+
+    @Test func facadeMapsSlotsOntoTheFlatAttributes() {
+        let connection = Connection(
+            name: "Maya", circle: .frequent, customFields: [CustomField(label: "Kids", value: "Two")]
+        )
+        #expect(connection.customFields.count == CustomField.maxCount)
+
+        var fields = connection.customFields
+        fields[2] = CustomField(label: "Tea", value: "Oolong")
+        connection.customFields = fields
+        #expect(connection.customFieldLabel == "Kids")
+        #expect(connection.customField2Label == nil)
+        #expect(connection.customField3Label == "Tea")
+        #expect(connection.customField3Value == "Oolong")
+    }
+}
+
+// MARK: - Birthdays: dates, typed entry, display
+
+@MainActor
+struct BirthdayTests {
+
+    private let calendar = Calendar.current
+
+    private func date(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
+        try #require(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)))
+    }
+
+    @Test func februaryHas29DaysOnlyWithoutAYearOrInALeapYear() {
+        #expect(BirthdayDate.daysInMonth(2, year: nil) == 29)
+        #expect(BirthdayDate.daysInMonth(2, year: 2000) == 29)
+        #expect(BirthdayDate.daysInMonth(2, year: 1999) == 28)
+        #expect(BirthdayDate.daysInMonth(2, year: 1900) == 28) // century rule
+        #expect(BirthdayDate.daysInMonth(4, year: 1990) == 30)
+    }
+
+    @Test func fullDateNeverRollsAnImpossibleDayOver() throws {
+        #expect(BirthdayDate.fullDate(month: 2, day: 29, year: 1999) == nil)
+        let leapDay = try #require(BirthdayDate.fullDate(month: 2, day: 29, year: 1996))
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: leapDay)
+        #expect(parts.year == 1996 && parts.month == 2 && parts.day == 29)
+    }
+
+    @Test func ageCountsCompletedYears() throws {
+        let birthday = try #require(BirthdayDate.storageDate(month: 3, day: 12))
+        let dayBefore = try date(2026, 3, 11)
+        let birthdayItself = try date(2026, 3, 12)
+        let beforeBirth = try date(1989, 1, 1)
+        #expect(BirthdayDate.age(birthday: birthday, year: 1990, at: dayBefore) == 35)
+        #expect(BirthdayDate.age(birthday: birthday, year: 1990, at: birthdayItself) == 36)
+        #expect(BirthdayDate.age(birthday: birthday, year: 1990, at: beforeBirth) == nil)
+    }
+
+    @Test func connectionAgeNeedsBothBirthdayAndYear() {
+        let connection = Connection(name: "Maya", birthYear: 1990, circle: .inner)
+        #expect(connection.birthDate() == nil)
+        #expect(connection.age(at: .now) == nil)
+    }
+
+    @Test func birthdayRowShowsYearAndAgeOnlyWhenKnown() throws {
+        let birthday = try #require(BirthdayDate.storageDate(month: 3, day: 12))
+        let now = try date(2026, 10, 12)
+        let withYear = BirthdayRow.text(for: birthday, year: 1990, now: now)
+        #expect(withYear.contains("1990"))
+        #expect(withYear.hasSuffix(" · 36"))
+        let withoutYear = BirthdayRow.text(for: birthday, year: nil, now: now)
+        #expect(!withoutYear.contains("·"))
+        #expect(!withoutYear.contains("2000")) // the storage year never shows
+    }
+
+    @Test func typedFieldsFollowTheLocaleDateOrder() {
+        #expect(TypedBirthday.fieldOrder(for: Locale(identifier: "en_US")) == [.month, .day, .year])
+        #expect(TypedBirthday.fieldOrder(for: Locale(identifier: "de_DE")) == [.day, .month, .year])
+        #expect(TypedBirthday.fieldOrder(for: Locale(identifier: "ja_JP")) == [.year, .month, .day])
+    }
+
+    @Test func typedInputKeepsDigitsWithinTheFieldLength() {
+        #expect(TypedBirthday.sanitized("1a2", for: .day) == "12")
+        #expect(TypedBirthday.sanitized("123", for: .month) == "12")
+        #expect(TypedBirthday.sanitized("199012", for: .year) == "1990")
+        #expect(TypedBirthday.sanitized("١٢", for: .day) == "12") // Arabic-Indic digits
+    }
+
+    @Test func aFieldIsFilledOnceNoFurtherDigitCouldFollow() {
+        var typed = TypedBirthday()
+        typed.day = "3"
+        #expect(!typed.isFilled(.day)) // could still become 30 or 31
+        typed.day = "4"
+        #expect(typed.isFilled(.day))
+        typed.month = "1"
+        #expect(!typed.isFilled(.month)) // could still become 10–12
+        typed.month = "2"
+        #expect(typed.isFilled(.month))
+        typed.year = "199"
+        #expect(!typed.isFilled(.year))
+        typed.year = "1990"
+        #expect(typed.isFilled(.year))
+    }
+
+    @Test func typedDateResolvesOnlyWhenItIsReal() throws {
+        let now = try date(2026, 10, 12)
+        func resolve(day: String, month: String, year: String = "") -> BirthdayParts? {
+            var typed = TypedBirthday()
+            typed.day = day
+            typed.month = month
+            typed.year = year
+            return typed.resolved(now: now)
+        }
+        #expect(resolve(day: "12", month: "3") == BirthdayParts(month: 3, day: 12, year: nil))
+        #expect(resolve(day: "12", month: "03", year: "1990") == BirthdayParts(month: 3, day: 12, year: 1990))
+        #expect(resolve(day: "29", month: "2") == BirthdayParts(month: 2, day: 29, year: nil))
+        #expect(resolve(day: "29", month: "2", year: "1996") != nil)
+        #expect(resolve(day: "29", month: "2", year: "1999") == nil)
+        #expect(resolve(day: "31", month: "4") == nil)
+        #expect(resolve(day: "1", month: "13") == nil)
+        #expect(resolve(day: "0", month: "1") == nil)
+        #expect(resolve(day: "12", month: "3", year: "199") == nil)  // year unfinished
+        #expect(resolve(day: "12", month: "3", year: "2027") == nil) // not born yet
+        #expect(resolve(day: "12", month: "3", year: "1899") == nil)
+        #expect(resolve(day: "", month: "3") == nil)
     }
 }
 
@@ -1888,5 +2194,29 @@ struct BackupStatusTests {
         let reloaded = BackupStatus(defaults: defaults)
         #expect(reloaded.lastExportAt == daysAgo(3))
         #expect(reloaded.reminderDismissedAt == daysAgo(1))
+    }
+}
+
+// MARK: - Line breaks
+
+@MainActor
+struct LineBreaksTests {
+
+    @Test func textWithoutBreaksIsLeftAlone() {
+        #expect(LineBreaks.removed(from: "Mia and Tom", before: "Mia and To") == nil)
+    }
+
+    /// Return anywhere in the text gives back exactly what was there.
+    @Test func returnKeyRestoresTheTextExactly() throws {
+        let atEnd = try #require(LineBreaks.removed(from: "Mia and Tom\n", before: "Mia and Tom"))
+        #expect(atEnd.text == "Mia and Tom" && atEnd.wasReturnKey)
+        let midText = try #require(LineBreaks.removed(from: "Mia and\n Tom", before: "Mia and Tom"))
+        #expect(midText.text == "Mia and Tom" && midText.wasReturnKey)
+    }
+
+    @Test func pastedBreaksBecomeSpaces() throws {
+        let pasted = try #require(LineBreaks.removed(from: "Mia\nTom\n\nLeo", before: ""))
+        #expect(pasted.text == "Mia Tom Leo")
+        #expect(!pasted.wasReturnKey)
     }
 }

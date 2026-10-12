@@ -55,6 +55,28 @@ final class CircleSettings {
         checkInNudgesEnabled ? heartbeatDays(for: circle) : nil
     }
 
+    /// What putting someone in this circle means, for people choosing one:
+    /// "Nook nudges you about once a month", or "No check-in nudges".
+    func nudgeSummary(for circle: Circle) -> String {
+        Self.nudgeSummary(days: effectiveHeartbeatDays(for: circle))
+    }
+
+    /// Phrases every cadence Settings offers (`SettingsView.intervalOptions`).
+    static func nudgeSummary(days: Int?) -> String {
+        guard let days else { return "No check-in nudges" }
+        let rhythm = switch days {
+        case 7: "every week"
+        case 14: "every 2 weeks"
+        case 30: "once a month"
+        case 60: "every 2 months"
+        case 90: "every 3 months"
+        case 180: "every 6 months"
+        case 365: "once a year"
+        default: "every \(days) days"
+        }
+        return "Nook nudges you about \(rhythm)"
+    }
+
     /// Display label for a circle, falling back to the built-in name
     /// when the custom label has been cleared out.
     func label(for circle: Circle) -> String {

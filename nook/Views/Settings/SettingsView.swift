@@ -47,7 +47,7 @@ struct SettingsView: View {
                         Text("Nudges")
                     }
                 } footer: {
-                    Text("Nook nudges you to reach out at roughly these rhythms — a few days of natural drift keeps it human. Logging a moment, or answering a nudge with “We've talked”, resets the clock.")
+                    Text("Nook nudges you to reach out at roughly these rhythms. Logging a moment, or answering a nudge with “We've talked”, resets the clock.")
                 }
 
                 Section {
@@ -59,7 +59,7 @@ struct SettingsView: View {
                 } footer: {
                     // Nook is local-only: this file is the one copy that
                     // survives a lost phone or a deleted app.
-                    Text("Your whole journal as one CSV file. Keep it somewhere off this iPhone, like iCloud Drive. Your iPhone's iCloud backup includes Nook as well, but deleting the app deletes the journal. Importing adds what's missing and never duplicates.")
+                    Text("Your whole journal as one CSV file. Keep it somewhere off this iPhone, like iCloud Drive. Importing adds what's missing and never duplicates.")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -127,6 +127,7 @@ struct SettingsView: View {
                 .frame(width: 28)
 
             TextField(circle.displayName, text: labelBinding(for: circle))
+                .submitLabel(.done)
 
             Spacer(minLength: 8)
 

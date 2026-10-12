@@ -24,17 +24,20 @@ enum SampleData {
             name: "Alex",
             circle: .inner,
             howWeMet: "College roommate",
-            customFieldLabel: "Favorite tea",
-            customFieldValue: "Oolong",
+            customFields: [CustomField(label: "Favorite tea", value: "Oolong")],
             createdAt: .now.addingTimeInterval(-60 * 60 * 24 * 90)
         )
 
         let maya = Connection(
             name: "Maya",
+            birthday: BirthdayDate.storageDate(month: 3, day: 12),
+            birthYear: 1990,
             circle: .frequent,
             howWeMet: "Met at a friend's dinner",
-            customFieldLabel: "Kids",
-            customFieldValue: "Emma & Leo",
+            customFields: [
+                CustomField(label: "Kids", value: "Emma & Leo"),
+                CustomField(label: "Allergies", value: "Peanuts"),
+            ],
             createdAt: .now.addingTimeInterval(-60 * 60 * 24 * 45)
         )
 

@@ -1,6 +1,10 @@
 import SwiftUI
 import SwiftData
 
+/// Manual entry as a native grouped form, one step per section, each with a
+/// one-line footer (hints stay short, never paragraphs) — a first-time user
+/// learns what a circle does here, not in Settings. The detail rows are the Vault's own
+/// (`VaultRows`), so labels stay visible and match the profile.
 struct NewConnectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -8,45 +12,65 @@ struct NewConnectionSheet: View {
 
     @State private var name: String = ""
     @State private var circle: Circle = .frequent
-    @State private var hasBirthday: Bool = false
-    @State private var birthdayMonth: Int = Calendar.current.component(.month, from: .now)
-    @State private var birthdayDay: Int = Calendar.current.component(.day, from: .now)
-    @State private var partnerName: String = ""
-    @State private var howWeMet: String = ""
-    @State private var customFieldLabel: String = ""
-    @State private var customFieldValue: String = ""
+    @State private var birthday: Date?
+    @State private var birthYear: Int?
+    @State private var partnerName: String?
+    @State private var howWeMet: String?
+    @State private var customFields = CustomField.slots([])
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Basics") {
+                Section {
                     TextField("Name", text: $name)
+                        .font(.nookHeadline(size: 20))
+                        .foregroundStyle(Color.nookForestGreen)
+                        .submitLabel(.done)
+                } footer: {
+                    Text("Only the name is required.")
+                }
 
+                // Asked as a question about the relationship, with what each
+                // answer makes Nook do — the circle names alone ("Often")
+                // don't say that a reminder rhythm comes with them.
+                Section {
                     Picker("Circle", selection: $circle) {
                         ForEach(Circle.allCases) { circle in
-                            Text(circleSettings.label(for: circle)).tag(circle)
+                            circleOption(circle).tag(circle)
                         }
                     }
-
-                    Toggle("Add birthday", isOn: $hasBirthday)
-
-                    if hasBirthday {
-                        MonthDayPicker(month: $birthdayMonth, day: $birthdayDay)
-                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: {
+                    Text("How often are you in touch?")
+                } footer: {
+                    Text("You can change this anytime.")
                 }
 
-                Section("Details") {
-                    TextField("Partner's name (optional)", text: $partnerName)
-                    TextField("How you met (optional)", text: $howWeMet)
-                    // Progressive disclosure like the birthday toggle: naming
-                    // the field reveals its value input.
-                    TextField("Your own field, e.g. Kids (optional)", text: $customFieldLabel)
-                    if !customFieldLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        TextField(customFieldLabel, text: $customFieldValue, axis: .vertical)
-                    }
+                Section {
+                    BirthdayRow(birthday: $birthday, birthYear: $birthYear)
+                } footer: {
+                    Text("Nook reminds you on the day.")
+                }
+
+                Section {
+                    VaultTextRow(label: "Partner", placeholder: "Add partner", text: $partnerName)
+                    // Shorter than the Vault's "The story of how you met": the
+                    // form's body-size text would truncate it on iOS 17.
+                    VaultTextRow(label: "How you met", placeholder: "Add the story", text: $howWeMet)
+                    CustomFieldRows(fields: $customFields, layout: .list)
+                } header: {
+                    Text("Details")
+                } footer: {
+                    Text("Add your own, like Kids or Allergies.")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.nookCream)
+            .scrollDismissesKeyboard(.interactively)
+            .tint(Color.nookForestGreen)
             .navigationTitle("New Connection")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -64,23 +88,46 @@ struct NewConnectionSheet: View {
         }
     }
 
+    /// The circle's name and color, over what choosing it means.
+    private func circleOption(_ circle: Circle) -> some View {
+        HStack(spacing: 12) {
+            SwiftUI.Circle()
+                .fill(circleSettings.color(for: circle))
+                .frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(circleSettings.label(for: circle))
+                    .foregroundStyle(.primary)
+                Text(circleSettings.nudgeSummary(for: circle))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
     private func save() {
-        func trimmedOrNil(_ value: String) -> String? {
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        func trimmedOrNil(_ value: String?) -> String? {
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return trimmed.isEmpty ? nil : trimmed
         }
 
-        // The custom field follows the follow-up rule: label and value are
-        // saved together or not at all.
-        let customLabel = trimmedOrNil(customFieldLabel)
+        // Custom fields follow the follow-up rule: label and value are saved
+        // together or not at all. Half-filled rows are dropped, the rest
+        // close up in order.
+        let completeFields = customFields.compactMap { field -> CustomField? in
+            guard let label = trimmedOrNil(field.label), let value = trimmedOrNil(field.value) else {
+                return nil
+            }
+            return CustomField(label: label, value: value)
+        }
         let connection = Connection(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            birthday: hasBirthday ? MonthDayPicker.date(month: birthdayMonth, day: birthdayDay) : nil,
+            birthday: birthday,
+            birthYear: birthday != nil ? birthYear : nil,
             circle: circle,
             partnerName: trimmedOrNil(partnerName),
             howWeMet: trimmedOrNil(howWeMet),
-            customFieldLabel: customLabel,
-            customFieldValue: customLabel != nil ? trimmedOrNil(customFieldValue) : nil
+            customFields: completeFields
         )
 
         modelContext.insert(connection)
@@ -94,4 +141,3 @@ struct NewConnectionSheet: View {
         .modelContainer(SampleData.previewContainer())
         .environment(CircleSettings())
 }
-

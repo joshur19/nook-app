@@ -23,6 +23,8 @@ enum CSVBackup {
         "name", "circle", "birthday", "partner", "how_we_met",
         "custom_field_label", "custom_field_value", "created_at",
         "nudges_muted", "last_contact_at",
+        "custom_field_2_label", "custom_field_2_value",
+        "custom_field_3_label", "custom_field_3_value",
         "moment_date", "moment_content", "follow_up_topic", "follow_up_date",
     ]
 
@@ -55,17 +57,24 @@ enum CSVBackup {
         }
         var rows = [encodeRow(header)]
         for connection in sorted {
+            let fields = connection.customFields
             let base = [
                 connection.name,
                 connection.circle.displayName.lowercased(),
-                connection.birthday.map { birthdayString(for: $0, calendar: calendar) } ?? "",
+                connection.birthday.map {
+                    birthdayString(for: $0, year: connection.birthYear, calendar: calendar)
+                } ?? "",
                 connection.partnerName ?? "",
                 connection.howWeMet ?? "",
-                connection.customFieldLabel ?? "",
-                connection.customFieldValue ?? "",
+                fields[0].label ?? "",
+                fields[0].value ?? "",
                 timestampString(for: connection.createdAt),
                 connection.nudgesMuted ? "true" : "false",
                 connection.lastContactAt.map(timestampString) ?? "",
+                fields[1].label ?? "",
+                fields[1].value ?? "",
+                fields[2].label ?? "",
+                fields[2].value ?? "",
             ]
             let moments = connection.moments.sorted { $0.date < $1.date }
             if moments.isEmpty {
@@ -144,14 +153,25 @@ enum CSVBackup {
                     updatedExisting = true
                 }
             } else {
+                let birthday = parseBirthday(field("birthday"), calendar: calendar)
+                // Rows close up like in the Vault: a gap in the file (only
+                // field 3 filled, say) doesn't leave empty rows above it.
+                let customFields = CustomField.compacted(
+                    ["custom_field", "custom_field_2", "custom_field_3"].map { prefix in
+                        CustomField(
+                            label: optional(field(prefix + "_label")),
+                            value: optional(field(prefix + "_value"))
+                        )
+                    }
+                )
                 connection = Connection(
                     name: name,
-                    birthday: parseBirthday(field("birthday"), calendar: calendar),
+                    birthday: birthday?.date,
+                    birthYear: birthday?.year,
                     circle: circle,
                     partnerName: optional(field("partner")),
                     howWeMet: optional(field("how_we_met")),
-                    customFieldLabel: optional(field("custom_field_label")),
-                    customFieldValue: optional(field("custom_field_value")),
+                    customFields: customFields,
                     nudgesMuted: parseBool(field("nudges_muted")),
                     lastContactAt: lastContactAt,
                     createdAt: createdAt ?? .now
@@ -279,18 +299,33 @@ enum CSVBackup {
     }
 
     /// Birthdays are year-less in the model (stored against reference year
-    /// 2000), so the CSV carries them as "MM-dd".
-    private static func birthdayString(for date: Date, calendar: Calendar) -> String {
+    /// 2000), so the CSV carries them as "MM-dd" — or "yyyy-MM-dd" when the
+    /// birth year is known.
+    private static func birthdayString(for date: Date, year: Int?, calendar: Calendar) -> String {
         let components = calendar.dateComponents([.month, .day], from: date)
-        return String(format: "%02d-%02d", components.month ?? 1, components.day ?? 1)
+        let monthDay = String(format: "%02d-%02d", components.month ?? 1, components.day ?? 1)
+        return year.map { String(format: "%04d-", $0) + monthDay } ?? monthDay
     }
 
-    private static func parseBirthday(_ raw: String, calendar: Calendar) -> Date? {
-        var parts = raw.trimmingCharacters(in: .whitespaces).split(separator: "-")
-        if parts.count == 3 { parts.removeFirst() } // tolerate "2000-MM-dd"
-        guard parts.count == 2,
-              let month = Int(parts[0]), let day = Int(parts[1]) else { return nil }
-        return calendar.date(from: DateComponents(year: 2000, month: month, day: day))
+    /// Reads "MM-dd" or "yyyy-MM-dd" (every export before birth years wrote
+    /// "MM-dd", so a year in the file is a real one). A day that doesn't
+    /// exist makes the birthday unreadable; a year that can't hold the day
+    /// (Feb 29 in a common year) or lies outside the pickers' range is
+    /// dropped, and the month and day still import.
+    private static func parseBirthday(_ raw: String, calendar: Calendar) -> (date: Date, year: Int?)? {
+        let parts = raw.trimmingCharacters(in: .whitespaces).split(separator: "-").map(String.init)
+        guard parts.count == 2 || parts.count == 3,
+              let month = Int(parts[parts.count - 2]), let day = Int(parts[parts.count - 1]),
+              (1...12).contains(month),
+              (1...BirthdayDate.daysInMonth(month, year: nil, calendar: calendar)).contains(day),
+              let date = BirthdayDate.storageDate(month: month, day: day, calendar: calendar)
+        else { return nil }
+        let year = parts.count == 3 ? Int(parts[0]) : nil
+        guard let year,
+              BirthdayDate.selectableYears(calendar: calendar).contains(year),
+              BirthdayDate.fullDate(month: month, day: day, year: year, calendar: calendar) != nil
+        else { return (date, nil) }
+        return (date, year)
     }
 
     /// Circle names exported before the July 2026 rename (Inner/Frequent/

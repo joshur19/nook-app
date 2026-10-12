@@ -6,7 +6,6 @@ struct VaultView: View {
     @Environment(CircleSettings.self) private var circleSettings
     @Environment(\.modelContext) private var modelContext
 
-    @State private var isEditingBirthday = false
     @State private var nameDraft: String
     @FocusState private var isNameFocused: Bool
 
@@ -25,6 +24,7 @@ struct VaultView: View {
                         .font(.nookConnectionTitle())
                         .foregroundStyle(Color.nookForestGreen)
                         .focused($isNameFocused)
+                        .submitLabel(.done)
                         .onChange(of: nameDraft) { _, newValue in
                             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !trimmed.isEmpty {
@@ -46,168 +46,46 @@ struct VaultView: View {
                     }
                 }
 
-                Picker("Circle", selection: $connection.circle) {
-                    ForEach(Circle.allCases) { circle in
-                        Text(circleSettings.label(for: circle)).tag(circle)
-                    }
-                }
-                .pickerStyle(.segmented)
+                // Segments sized to their names, so the longest isn't
+                // squeezed against its highlight (see SegmentedPicker).
+                SegmentedPicker(
+                    selection: $connection.circle,
+                    options: Circle.allCases,
+                    titles: Circle.allCases.map { circleSettings.label(for: $0) }
+                )
             }
 
             Divider()
 
             VStack(alignment: .leading, spacing: 12) {
-                infoRow(label: "Birthday") {
-                    Button {
-                        isEditingBirthday = true
-                    } label: {
-                        if let birthday = connection.birthday {
-                            Text(birthday.formatted(.dateTime.month(.abbreviated).day()))
-                                .foregroundStyle(.primary)
-                        } else {
-                            Text("Add birthday")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
                 // Explicit save on dismiss: birthday feeds the reminder
                 // schedule, and only an explicit save posts the refresh signal.
-                .sheet(isPresented: $isEditingBirthday, onDismiss: { modelContext.saveLoggingErrors() }) {
-                    BirthdayEditorSheet(connection: connection)
-                        // Wheels are ~216pt + inline nav bar + home indicator;
-                        // a fixed detent hugs them instead of .medium's half screen.
-                        .presentationDetents([.height(320)])
-                        // Opaque: the system sheet material lets the green
-                        // New Moment bar behind bleed through.
-                        .presentationBackground(Color.nookCream)
+                BirthdayRow(birthday: $connection.birthday, birthYear: $connection.birthYear) {
+                    modelContext.saveLoggingErrors()
                 }
 
-                infoRow(label: "Partner") {
-                    TextField(
-                        "Add partner",
-                        text: Binding(
-                            get: { connection.partnerName ?? "" },
-                            set: { connection.partnerName = $0.isEmpty ? nil : $0 }
-                        )
-                    )
-                    .multilineTextAlignment(.trailing)
-                }
+                VaultTextRow(label: "Partner", placeholder: "Add partner", text: $connection.partnerName)
 
-                // Single-line on purpose: vault facts should be a few words,
-                // and Return doubling as keyboard dismissal depends on it.
-                infoRow(label: "How you met") {
-                    TextField(
-                        "The story of how you met",
-                        text: Binding(
-                            get: { connection.howWeMet ?? "" },
-                            set: { connection.howWeMet = $0.isEmpty ? nil : $0 }
-                        )
-                    )
-                    .multilineTextAlignment(.trailing)
-                }
+                VaultTextRow(
+                    label: "How you met",
+                    placeholder: "The story of how you met",
+                    text: $connection.howWeMet
+                )
 
-                customFieldRow
+                CustomFieldRows(fields: customFields)
             }
             .font(.subheadline)
         }
-        .padding(20)
-        .background(
-            RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius)
-                .fill(.thinMaterial)
+        .vaultCard()
+    }
+
+    /// The rows close up gaps when they disappear, which can be right after
+    /// the connection was deleted — a deleted model must not be touched.
+    private var customFields: Binding<[CustomField]> {
+        Binding(
+            get: { connection.isDeleted ? CustomField.slots([]) : connection.customFields },
+            set: { if !connection.isDeleted { connection.customFields = $0 } }
         )
-    }
-
-    /// The user-defined row: same layout as `infoRow`, but the label itself is
-    /// editable, so each connection can carry one detail Nook didn't predict
-    /// ("Kids", "Allergies", "Favorite tea", …). Unlike the fixed vault rows,
-    /// the value grows vertically — it's the one place for free-form detail
-    /// ("Mia (Mar 12), Tom (Aug 3)"), so a single line would cramp it.
-    private var customFieldRow: some View {
-        HStack(alignment: .top, spacing: 12) {
-            TextField(
-                "Add a field",
-                text: Binding(
-                    get: { connection.customFieldLabel ?? "" },
-                    set: { connection.customFieldLabel = $0.isEmpty ? nil : $0 }
-                )
-            )
-            .foregroundStyle(.secondary)
-
-            Spacer(minLength: 16)
-
-            if connection.customFieldLabel != nil {
-                TextField(
-                    "Add detail",
-                    text: Binding(
-                        get: { connection.customFieldValue ?? "" },
-                        set: { connection.customFieldValue = $0.isEmpty ? nil : $0 }
-                    ),
-                    axis: .vertical
-                )
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-    }
-
-    /// Month + day only — a birthday has no meaningful year. Edits are held
-    /// locally and committed on Done, so a swipe-dismiss changes nothing.
-    private struct BirthdayEditorSheet: View {
-        let connection: Connection
-        @Environment(\.dismiss) private var dismiss
-
-        @State private var month: Int
-        @State private var day: Int
-
-        init(connection: Connection) {
-            self.connection = connection
-            let components = Calendar.current.dateComponents(
-                [.month, .day],
-                from: connection.birthday ?? .now
-            )
-            _month = State(initialValue: components.month ?? 1)
-            _day = State(initialValue: components.day ?? 1)
-        }
-
-        var body: some View {
-            NavigationStack {
-                MonthDayPicker(month: $month, day: $day)
-                    .padding(.horizontal)
-                    .navigationTitle("Birthday")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Clear") {
-                                connection.birthday = nil
-                                dismiss()
-                            }
-                            .foregroundStyle(Color.nookTerracotta)
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") {
-                                connection.birthday = MonthDayPicker.date(month: month, day: day)
-                                dismiss()
-                            }
-                        }
-                    }
-            }
-        }
-    }
-
-    private func infoRow<Content: View>(
-        label: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text(label)
-                .foregroundStyle(.secondary)
-
-            Spacer(minLength: 16)
-
-            content()
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }
     }
 }
 
@@ -219,8 +97,10 @@ struct VaultView: View {
             circle: .inner,
             partnerName: "Sam",
             howWeMet: "College roommate",
-            customFieldLabel: "Favorite tea",
-            customFieldValue: "Oolong"
+            customFields: [
+                CustomField(label: "Favorite tea", value: "Oolong"),
+                CustomField(label: "Kids", value: "Mia (Mar 12), Tom (Aug 3)"),
+            ]
         )
     )
     .environment(CircleSettings())

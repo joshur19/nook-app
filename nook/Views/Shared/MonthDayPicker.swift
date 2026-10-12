@@ -1,29 +1,18 @@
 import SwiftUI
 
-/// Side-by-side month + day wheels for dates whose year is meaningless
-/// (birthdays). Locale-aware month names; the day wheel offers exactly the
-/// days the selected month can hold, and the selection is clamped when the
-/// month shrinks (Jan 31 → Feb becomes Feb 29).
+/// Month + day wheels with an optional third year wheel, for birthdays.
+/// The year defaults to "—" (no year), so people who don't care about it
+/// never take an extra step. Locale-aware month names; the day wheel offers
+/// exactly the days the selected month can hold — Feb 29 only while no year
+/// or a leap year is picked — and the selection is clamped when the month
+/// or year shrinks it (Jan 31 → Feb becomes Feb 29; 2000 → 1999 makes it 28).
 struct MonthDayPicker: View {
     @Binding var month: Int
     @Binding var day: Int
-
-    /// Storage year for month/day-only dates. A leap year, so February 29
-    /// is representable; consumers (the rhythm engine, display formatting)
-    /// only ever read the month and day back out.
-    static let referenceYear = 2000
-
-    static func date(month: Int, day: Int, calendar: Calendar = .current) -> Date? {
-        calendar.date(from: DateComponents(year: referenceYear, month: month, day: day))
-    }
+    @Binding var year: Int?
 
     private var daysInMonth: Int {
-        let calendar = Calendar.current
-        guard
-            let monthStart = Self.date(month: month, day: 1, calendar: calendar),
-            let range = calendar.range(of: .day, in: .month, for: monthStart)
-        else { return 31 }
-        return range.count
+        BirthdayDate.daysInMonth(month, year: year)
     }
 
     var body: some View {
@@ -43,15 +32,31 @@ struct MonthDayPicker: View {
                 }
             }
             .pickerStyle(.wheel)
-            .frame(maxWidth: .infinity)
+            .frame(width: 64)
+            .clipped()
+
+            // Oldest first, "—" right after the current year: the wheel
+            // rests on "no year", and the most recent years are nearest.
+            Picker("Year", selection: $year) {
+                ForEach(BirthdayDate.selectableYears(), id: \.self) { year in
+                    // String(_:) — the number style would print "1,990".
+                    Text(String(year)).tag(Int?.some(year))
+                }
+                Text("—").tag(Int?.none)
+            }
+            .pickerStyle(.wheel)
+            .frame(width: 88)
             .clipped()
         }
         .onChange(of: month) {
+            day = min(day, daysInMonth)
+        }
+        .onChange(of: year) {
             day = min(day, daysInMonth)
         }
     }
 }
 
 #Preview {
-    MonthDayPicker(month: .constant(2), day: .constant(29))
+    MonthDayPicker(month: .constant(2), day: .constant(29), year: .constant(nil))
 }

@@ -156,10 +156,12 @@ struct MomentComposerView: View {
             Toggle("Add a follow-up", isOn: $hasFollowUp.animation())
 
             if hasFollowUp {
+                // Wraps, but never breaks: the topic becomes a notification body.
                 TextField("Something to ask or check in on", text: $followUpTopic, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled(false)
                     .textInputAutocapitalization(.sentences)
+                    .returnEndsEditing($followUpTopic)
 
                 DatePicker(
                     "Follow-up date",
