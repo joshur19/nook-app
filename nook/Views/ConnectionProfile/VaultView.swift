@@ -41,7 +41,7 @@ struct VaultView: View {
                     if connection.nudgesMuted {
                         Image(systemName: "bell.slash")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.nookMuted)
                             .accessibilityLabel("Nudges muted")
                     }
                 }

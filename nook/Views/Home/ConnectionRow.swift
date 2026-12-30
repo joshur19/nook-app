@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ConnectionRow: View {
     let connection: Connection
-    @Environment(CircleSettings.self) private var circleSettings
 
     private var subtitle: String {
         guard let latest = connection.latestMoment else {
@@ -13,29 +12,18 @@ struct ConnectionRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(connection.name)
-                    .font(.nookHeadline())
-                    .foregroundStyle(.primary)
+        // No circle badge: the card's header already says it.
+        VStack(alignment: .leading, spacing: 4) {
+            Text(connection.name)
+                // Bold: at list size the serif's thin strokes look skinny.
+                .font(.nookHeadline(weight: .bold))
+                .foregroundStyle(.primary)
 
-                // One line always, so every row keeps the same height.
-                // Tertiary, not secondary: the name should carry the row.
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            Text(circleSettings.label(for: connection.circle))
-                .font(.caption)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(circleSettings.color(for: connection.circle).opacity(0.12))
-                .foregroundStyle(circleSettings.color(for: connection.circle))
-                .clipShape(Capsule())
+            // One line always, so every row keeps the same height.
+            Text(subtitle)
+                .font(.subheadline)
+                .foregroundStyle(Color.nookMuted)
+                .lineLimit(1)
         }
         .padding(.vertical, 4)
     }
@@ -52,5 +40,4 @@ struct ConnectionRow: View {
             customFields: [CustomField(label: "Favorite tea", value: "Oolong")]
         )
     )
-    .environment(CircleSettings())
 }

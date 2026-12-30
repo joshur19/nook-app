@@ -118,7 +118,7 @@ final class CircleSettings {
         // "Everyday" read as an avoidance signal.
         innerColorHex        = defaults.string(forKey: Keys.innerColorHex)        ?? "#C9913D"
         frequentColorHex     = defaults.string(forKey: Keys.frequentColorHex)     ?? "#4A7C59"
-        distantColorHex      = defaults.string(forKey: Keys.distantColorHex)      ?? "#4F8688"
+        distantColorHex      = defaults.string(forKey: Keys.distantColorHex)      ?? "#1F5F73"
         acquaintanceColorHex = defaults.string(forKey: Keys.acquaintanceColorHex) ?? "#6B8EA8"
         innerIntervalDays        = Self.loadInterval(defaults, key: Keys.innerInterval,        fallback: Circle.inner.baseDaysBetweenHeartbeats)
         frequentIntervalDays     = Self.loadInterval(defaults, key: Keys.frequentInterval,     fallback: Circle.frequent.baseDaysBetweenHeartbeats)

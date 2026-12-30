@@ -17,6 +17,7 @@ struct MomentComposerView: View {
     @State private var hasFollowUp: Bool
     @State private var followUpTopic: String
     @State private var followUpDate: Date
+    @State private var saveFailed = false
 
     /// Compose a new moment. Pass `nil` to let the user pick the connection.
     init(connection: Connection?) {
@@ -46,7 +47,35 @@ struct MomentComposerView: View {
         Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
     }
 
+    /// Follow-ups start tomorrow: today's delivery slot may already be over,
+    /// and the reminder would never come.
+    private static var earliestFollowUpDate: Date {
+        let calendar = Calendar.current
+        return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: .now)) ?? .now
+    }
+
+    /// An edited moment's follow-up may already have passed; it stays as it is
+    /// until a new day is picked, which is never earlier than tomorrow.
+    private var followUpDateSelection: Binding<Date> {
+        Binding(
+            get: { followUpDate },
+            set: { followUpDate = max($0, Self.earliestFollowUpDate) }
+        )
+    }
+
     private var isEditing: Bool { momentToEdit != nil }
+
+    /// Whether closing the sheet would throw away anything written.
+    private var hasChanges: Bool {
+        guard let moment = momentToEdit else {
+            return !trimmedContent.isEmpty || !trimmedTopic.isEmpty
+        }
+        return content != moment.content
+            || date != moment.date
+            || hasFollowUp != (moment.followUpTopic != nil || moment.followUpDate != nil)
+            || followUpTopic != (moment.followUpTopic ?? "")
+            || (moment.followUpDate.map { $0 != followUpDate } ?? false)
+    }
 
     private var trimmedContent: String {
         content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,7 +110,7 @@ struct MomentComposerView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("What do you want to remember?")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.nookMuted)
 
                             TextEditor(text: $content)
                                 .frame(minHeight: 160)
@@ -103,9 +132,7 @@ struct MomentComposerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
+                    CancelEntryButton(hasChanges: hasChanges) { dismiss() }
                 }
 
                 ToolbarItem(placement: .confirmationAction) {
@@ -116,6 +143,8 @@ struct MomentComposerView: View {
                 }
             }
         }
+        .guardsUnsavedEntry(hasChanges)
+        .saveFailedAlert(isPresented: $saveFailed)
     }
 
     @ViewBuilder
@@ -124,16 +153,16 @@ struct MomentComposerView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(isEditing ? "Moment with" : "New moment with")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.nookMuted)
                 Text(connection.name)
-                    .font(.nookConnectionTitle(size: 28))
+                    .font(.nookConnectionTitle(.title))
                     .foregroundStyle(Color.nookForestGreen)
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Text("New moment with")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.nookMuted)
                 // A pushed, searchable list instead of a menu picker — menus
                 // don't scale past a dozen names and can't be filtered.
                 NavigationLink {
@@ -154,6 +183,7 @@ struct MomentComposerView: View {
     private var followUpSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Add a follow-up", isOn: $hasFollowUp.animation())
+                .tint(Color.nookForestGreen)
 
             if hasFollowUp {
                 // Wraps, but never breaks: the topic becomes a notification body.
@@ -165,7 +195,8 @@ struct MomentComposerView: View {
 
                 DatePicker(
                     "Follow-up date",
-                    selection: $followUpDate,
+                    selection: followUpDateSelection,
+                    in: min(followUpDate, Self.earliestFollowUpDate)...,
                     displayedComponents: .date
                 )
             }
@@ -179,6 +210,7 @@ struct MomentComposerView: View {
         let topic: String? = hasFollowUp ? trimmedTopic : nil
         let followUp: Date? = hasFollowUp ? followUpDate : nil
 
+        var inserted: Moment?
         if let moment = momentToEdit {
             moment.date = date
             moment.content = trimmedContent
@@ -193,9 +225,15 @@ struct MomentComposerView: View {
                 connection: connection
             )
             modelContext.insert(moment)
+            inserted = moment
         }
 
-        modelContext.saveLoggingErrors()
+        guard modelContext.saveLoggingErrors() else {
+            // Taken back out, so trying again doesn't log it twice.
+            if let inserted { modelContext.delete(inserted) }
+            saveFailed = true
+            return
+        }
         dismiss()
     }
 }
@@ -233,9 +271,7 @@ private struct ConnectionPickerView: View {
                 dismiss()
             } label: {
                 HStack(spacing: 10) {
-                    SwiftUI.Circle()
-                        .fill(circleSettings.color(for: connection.circle))
-                        .frame(width: 8, height: 8)
+                    CircleDot(color: circleSettings.color(for: connection.circle))
                     Text(connection.name)
                         .foregroundStyle(.primary)
                     if connection === selection {

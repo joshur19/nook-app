@@ -10,8 +10,9 @@ import SwiftData
 /// moment columns empty. Import groups rows back into connections by
 /// (name, created_at) and merges instead of duplicating — re-importing a
 /// backup, or importing into a journal that already holds part of the data,
-/// never creates copies. Matched connections keep their current vault fields;
-/// import only ever adds.
+/// never creates copies. Someone renamed or a moment reworded since the backup
+/// is recognized by its timestamp and keeps its current text. Matched
+/// connections keep their current vault fields; import only ever adds.
 ///
 /// Import resolves columns **by header name**, not position: only
 /// `requiredColumns` must be present, a missing optional column reads as
@@ -49,9 +50,13 @@ enum CSVBackup {
     /// checks against stored dates use this tolerance instead of `==`.
     private static let timestampTolerance: TimeInterval = 1
 
+    /// Exports carry milliseconds. Matching on the timestamp alone gets no
+    /// more slack than that: people imported together are created moments apart.
+    private static let exportPrecision: TimeInterval = 0.002
+
     // MARK: - Export
 
-    static func export(_ connections: [Connection], calendar: Calendar = .current) -> String {
+    static func export(_ connections: [Connection]) -> String {
         let sorted = connections.sorted {
             ($0.createdAt, $0.name) < ($1.createdAt, $1.name)
         }
@@ -62,7 +67,7 @@ enum CSVBackup {
                 connection.name,
                 connection.circle.displayName.lowercased(),
                 connection.birthday.map {
-                    birthdayString(for: $0, year: connection.birthYear, calendar: calendar)
+                    birthdayString(for: $0, year: connection.birthYear)
                 } ?? "",
                 connection.partnerName ?? "",
                 connection.howWeMet ?? "",
@@ -120,6 +125,19 @@ enum CSVBackup {
         var summary = ImportSummary()
         var updatedExisting = false
 
+        // What the file itself contains, to tell "renamed since the backup"
+        // from "someone else created at the same instant" (see the matching).
+        func column(_ name: String, of row: [String]) -> String {
+            guard row.count == headerRow.count, let index = columns[name] else { return "" }
+            return row[index]
+        }
+        let namesInFile = Set(rows.dropFirst().map {
+            column("name", of: $0).trimmingCharacters(in: .whitespacesAndNewlines)
+        })
+        let contentsInFile = Set(rows.dropFirst().map { column("moment_content", of: $0) })
+        /// Moments that already stand for a row, so two rows never share one.
+        var claimedMoments: Set<ObjectIdentifier> = []
+
         for row in rows.dropFirst() {
             // A row narrower or wider than its own header is misaligned
             // (broken quoting, hand edits) — no column can be trusted.
@@ -127,9 +145,7 @@ enum CSVBackup {
                 if row.contains(where: { !$0.isEmpty }) { summary.rowsSkipped += 1 }
                 continue
             }
-            func field(_ column: String) -> String {
-                columns[column].map { row[$0] } ?? ""
-            }
+            func field(_ name: String) -> String { column(name, of: row) }
 
             let name = field("name").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, let circle = parseCircle(field("circle")) else {
@@ -140,11 +156,21 @@ enum CSVBackup {
             let lastContactAt = parseTimestamp(field("last_contact_at"))
 
             let connection: Connection
-            if let existing = known.first(where: { candidate in
+            let sameName = known.first { candidate in
                 candidate.name == name && (createdAt.map {
                     abs(candidate.createdAt.timeIntervalSince($0)) < timestampTolerance
                 } ?? true)
-            }) {
+            }
+            // Renamed since the backup: created at the same instant, under a
+            // name the file doesn't know. Anything ambiguous counts as new.
+            let renamed = createdAt.flatMap { createdAt -> Connection? in
+                let candidates = known.filter {
+                    abs($0.createdAt.timeIntervalSince(createdAt)) < exportPrecision
+                        && !namesInFile.contains($0.name)
+                }
+                return candidates.count == 1 ? candidates[0] : nil
+            }
+            if let existing = sameName ?? renamed {
                 connection = existing
                 // Vault fields stay as they are, but a later "We've talked"
                 // is a fact like a moment: the newer contact date wins.
@@ -184,11 +210,18 @@ enum CSVBackup {
 
             guard let momentDate = parseTimestamp(field("moment_date")) else { continue }
             let content = field("moment_content")
-            let alreadyLogged = connection.moments.contains {
+            let sameInstant = connection.moments.filter {
                 abs($0.date.timeIntervalSince(momentDate)) < timestampTolerance
-                    && $0.content == content
             }
-            guard !alreadyLogged else { continue }
+            // The same words, or reworded since the backup: text the file
+            // doesn't know, on a moment no other row stands for.
+            if let logged = sameInstant.first(where: { $0.content == content })
+                ?? sameInstant.first(where: {
+                    !contentsInFile.contains($0.content) && !claimedMoments.contains(ObjectIdentifier($0))
+                }) {
+                claimedMoments.insert(ObjectIdentifier(logged))
+                continue
+            }
 
             // The follow-up invariant: topic and date together or not at all.
             let topic = optional(field("follow_up_topic"))
@@ -202,6 +235,7 @@ enum CSVBackup {
                 connection: connection
             )
             context.insert(moment)
+            claimedMoments.insert(ObjectIdentifier(moment))
             summary.momentsAdded += 1
         }
 
@@ -218,58 +252,62 @@ enum CSVBackup {
     }
 
     private static func encodeField(_ value: String) -> String {
-        guard value.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" })
+        guard value.unicodeScalars.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" })
         else { return value }
         return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
     /// Minimal RFC 4180 parser: quoted fields may contain commas, doubled
-    /// quotes, and newlines; rows end at LF, CR, or CRLF.
+    /// quotes, and newlines; rows end at LF, CR, or CRLF. Works on Unicode
+    /// scalars, not characters: Swift reads CRLF as a single character that
+    /// equals neither half, so a file re-saved by a spreadsheet once parsed as
+    /// one giant header row and "imported" nothing.
     static func parse(_ text: String) -> [[String]] {
         var rows: [[String]] = []
         var row: [String] = []
-        var field = ""
+        var field = String.UnicodeScalarView()
         var inQuotes = false
 
-        var index = text.startIndex
-        while index < text.endIndex {
-            let character = text[index]
+        func endField() {
+            row.append(String(field))
+            field.removeAll()
+        }
+
+        let scalars = text.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            let next = scalars.index(after: index)
+            let nextScalar = next < scalars.endIndex ? scalars[next] : nil
+            index = next
+
             if inQuotes {
-                if character == "\"" {
-                    let next = text.index(after: index)
-                    if next < text.endIndex, text[next] == "\"" {
-                        field.append("\"")
-                        index = next
-                    } else {
-                        inQuotes = false
-                    }
+                if scalar != "\"" {
+                    field.append(scalar)
+                } else if nextScalar == "\"" {
+                    field.append(scalar)
+                    index = scalars.index(after: next)
                 } else {
-                    field.append(character)
+                    inQuotes = false
                 }
-            } else {
-                switch character {
-                case "\"":
-                    inQuotes = true
-                case ",":
-                    row.append(field)
-                    field = ""
-                case "\n", "\r":
-                    if character == "\r" {
-                        let next = text.index(after: index)
-                        if next < text.endIndex, text[next] == "\n" { index = next }
-                    }
-                    row.append(field)
-                    field = ""
-                    rows.append(row)
-                    row = []
-                default:
-                    field.append(character)
-                }
+                continue
             }
-            index = text.index(after: index)
+            switch scalar {
+            case "\"":
+                inQuotes = true
+            case ",":
+                endField()
+            case "\n", "\r":
+                if scalar == "\r", nextScalar == "\n" { index = scalars.index(after: next) }
+                endField()
+                rows.append(row)
+                row = []
+            default:
+                field.append(scalar)
+            }
         }
         if !field.isEmpty || !row.isEmpty {
-            row.append(field)
+            endField()
             rows.append(row)
         }
         return rows
@@ -301,9 +339,9 @@ enum CSVBackup {
     /// Birthdays are year-less in the model (stored against reference year
     /// 2000), so the CSV carries them as "MM-dd" — or "yyyy-MM-dd" when the
     /// birth year is known.
-    private static func birthdayString(for date: Date, year: Int?, calendar: Calendar) -> String {
-        let components = calendar.dateComponents([.month, .day], from: date)
-        let monthDay = String(format: "%02d-%02d", components.month ?? 1, components.day ?? 1)
+    private static func birthdayString(for date: Date, year: Int?) -> String {
+        let (month, day) = BirthdayDate.monthDay(of: date)
+        let monthDay = String(format: "%02d-%02d", month, day)
         return year.map { String(format: "%04d-", $0) + monthDay } ?? monthDay
     }
 
@@ -318,7 +356,7 @@ enum CSVBackup {
               let month = Int(parts[parts.count - 2]), let day = Int(parts[parts.count - 1]),
               (1...12).contains(month),
               (1...BirthdayDate.daysInMonth(month, year: nil, calendar: calendar)).contains(day),
-              let date = BirthdayDate.storageDate(month: month, day: day, calendar: calendar)
+              let date = BirthdayDate.storageDate(month: month, day: day)
         else { return nil }
         let year = parts.count == 3 ? Int(parts[0]) : nil
         guard let year,

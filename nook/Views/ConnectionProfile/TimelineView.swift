@@ -10,44 +10,25 @@ struct TimelineView: View {
     @State private var momentToDelete: Moment?
     @State private var isConfirmingDelete = false
 
-    private var sortedMoments: [Moment] {
-        connection.moments.sorted { $0.date > $1.date }
+    /// Moments by calendar year, newest first throughout.
+    private var years: [(start: Date, moments: [Moment])] {
+        let calendar = Calendar.current
+        return Dictionary(grouping: connection.moments) {
+            calendar.dateInterval(of: .year, for: $0.date)?.start ?? $0.date
+        }
+        .sorted { $0.key > $1.key }
+        .map { (start: $0.key, moments: $0.value.sorted { $0.date > $1.date }) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Timeline")
-                .font(.nookHeadline())
-                .foregroundStyle(Color.nookForestGreen)
-
-            if sortedMoments.isEmpty {
+        VStack(alignment: .leading) {
+            if connection.moments.isEmpty {
                 Text("You haven’t logged any moments with \(connection.name) yet.\n\nWhen you do, they’ll appear here as a gentle timeline of your relationship.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.nookMuted)
+                    .padding(.horizontal, 20)
             } else {
-                VStack(spacing: 12) {
-                    ForEach(sortedMoments) { moment in
-                        MomentCard(moment: moment)
-                            .contentShape(RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius))
-                            .onTapGesture {
-                                momentToEdit = moment
-                            }
-                            .contextMenu {
-                                Button {
-                                    momentToEdit = moment
-                                } label: {
-                                    Label("Edit", systemImage: "pencil")
-                                }
-
-                                Button(role: .destructive) {
-                                    momentToDelete = moment
-                                    isConfirmingDelete = true
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                    }
-                }
+                timeline
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -68,6 +49,51 @@ struct TimelineView: View {
         }
     }
 
+    /// A card per moment. The year is a marker between the cards, on the
+    /// background, close to the cards it introduces.
+    private var timeline: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            ForEach(years, id: \.start) { year in
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(year.start.formatted(.dateTime.year()))
+                        .font(.nookHeadline(.title2))
+                        .foregroundStyle(Color.nookForestGreen)
+                        .padding(.horizontal, 16)
+                        .accessibilityAddTraits(.isHeader)
+
+                    ForEach(year.moments) { moment in
+                        card(moment)
+                    }
+                }
+            }
+        }
+    }
+
+    private func card(_ moment: Moment) -> some View {
+        MomentCard(moment: moment)
+            .contentShape(RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius))
+            .onTapGesture {
+                momentToEdit = moment
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .contextMenu {
+                Button {
+                    momentToEdit = moment
+                } label: {
+                    Label("Edit", systemImage: "pencil")
+                }
+
+                Button(role: .destructive) {
+                    momentToDelete = moment
+                    isConfirmingDelete = true
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+    }
+
     private func delete(_ moment: Moment) {
         modelContext.delete(moment)
         modelContext.saveLoggingErrors()
@@ -75,14 +101,15 @@ struct TimelineView: View {
     }
 }
 
+/// One moment: the day, what happened, and a planned follow-up.
 private struct MomentCard: View {
     let moment: Moment
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(moment.date, style: .date)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(MomentDate.full(moment.date))
+                .font(.footnote)
+                .foregroundStyle(Color.nookMuted)
 
             Text(moment.content)
                 .font(.body)
@@ -92,23 +119,17 @@ private struct MomentCard: View {
             // Legacy-safe: older records may carry a topic or a date alone.
             if moment.followUpTopic != nil || moment.followUpDate != nil {
                 Divider()
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 8)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Follow-up to remember")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(followUpCaption)
+                        .font(.footnote)
+                        .foregroundStyle(Color.nookMuted)
 
                     if let topic = moment.followUpTopic, !topic.isEmpty {
                         Text(topic)
                             .font(.subheadline)
                             .foregroundStyle(Color.nookForestGreen)
-                    }
-
-                    if let date = moment.followUpDate {
-                        Text(date, style: .date)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -119,6 +140,11 @@ private struct MomentCard: View {
             RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius)
                 .fill(Color.white.opacity(0.9))
         )
+    }
+
+    private var followUpCaption: String {
+        guard let date = moment.followUpDate else { return "Follow-up" }
+        return "Follow-up · \(date.formatted(date: .abbreviated, time: .omitted))"
     }
 }
 

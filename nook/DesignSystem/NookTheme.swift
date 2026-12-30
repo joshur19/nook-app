@@ -30,6 +30,15 @@ extension Color {
 }
 
 extension Color {
+    /// Supporting text (dates, labels, captions): a warm gray that stays
+    /// readable on white and cream (4.5:1 or better), where the system's
+    /// secondary and tertiary grays don't.
+    static let nookMuted = Color(
+        red: 0x73 / 255,
+        green: 0x6C / 255,
+        blue: 0x62 / 255
+    )
+
     init?(hex: String) {
         var str = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         if str.hasPrefix("#") { str.removeFirst() }
@@ -53,17 +62,15 @@ extension Color {
     }
 }
 
+/// Nook's serif, always by text style rather than point size so names grow
+/// with the user's text size like everything around them.
 extension Font {
-    static func nookConnectionTitle(size: CGFloat = 34) -> Font {
-        .system(size: size, weight: .semibold, design: .serif)
+    static func nookConnectionTitle(_ style: Font.TextStyle = .largeTitle) -> Font {
+        .system(style, design: .serif, weight: .semibold)
     }
 
-    static func nookHeadline(size: CGFloat = 17) -> Font {
-        .system(size: size, weight: .semibold, design: .serif)
-    }
-
-    static func nookLabel(size: CGFloat = 13) -> Font {
-        .system(size: size, weight: .medium, design: .serif)
+    static func nookHeadline(_ style: Font.TextStyle = .headline, weight: Font.Weight = .semibold) -> Font {
+        .system(style, design: .serif, weight: weight)
     }
 }
 

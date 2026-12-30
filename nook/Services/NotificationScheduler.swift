@@ -69,7 +69,7 @@ struct SystemNotificationCenter: NotificationCenterClient {
 /// `refresh` is idempotent: it clears every pending Nook request and
 /// re-schedules from scratch. Because the engine's dates are deterministic,
 /// refreshing without data changes reproduces the same schedule. Requests
-/// carry stable identifiers (connection + type), and refreshes never overlap
+/// carry stable identifiers (connection + type, plus the day for follow-ups), and refreshes never overlap
 /// — overlapping refreshes once both cleared the queue before either added,
 /// then both added their full set (the same name twice in one day).
 ///
@@ -92,6 +92,10 @@ final class NotificationScheduler {
     /// Because every ask funnels through `ensureAuthorization`, the explainer
     /// precedes the prompt no matter which flow triggered it.
     var isPermissionExplainerPresented = false
+    /// Whether the user has turned Nook's notifications off in iOS. Settings
+    /// says so: its own switch would otherwise read as on while nothing can
+    /// arrive. Kept current by `refresh`, which runs on every return to Nook.
+    private(set) var isBlockedBySystem = false
     /// Guards against re-raising while the first explainer is still pending —
     /// refresh runs on every save and scene change, and the status stays
     /// `.notDetermined` until the user reaches the system prompt.
@@ -310,7 +314,9 @@ final class NotificationScheduler {
 
         func entry(_ reminder: Reminder, for connection: Connection, at fireDate: Date) -> PlannedNotification {
             PlannedNotification(
-                identifier: identifier(for: connection, type: reminder.type),
+                identifier: reminder.type == .milestone
+                    ? followUpIdentifier(for: connection, on: reminder.date, calendar: calendar)
+                    : identifier(for: connection, type: reminder.type),
                 connectionKey: connection.reminderKey,
                 fireDate: fireDate,
                 reminder: reminder
@@ -331,7 +337,10 @@ final class NotificationScheduler {
                     }
                 case .milestone:
                     occupiedDays.insert(calendar.startOfDay(for: reminder.date))
-                    followUpDays[connection.reminderKey] = calendar.startOfDay(for: reminder.date)
+                    // Soonest first: the first one is what a heartbeat must precede.
+                    if followUpDays[connection.reminderKey] == nil {
+                        followUpDays[connection.reminderKey] = calendar.startOfDay(for: reminder.date)
+                    }
                     let fireDate = nudgeDeliveryDate(
                         on: reminder.date, createdAt: connection.createdAt, calendar: calendar
                     )
@@ -365,10 +374,21 @@ final class NotificationScheduler {
         return Array(planned.sorted { $0.fireDate < $1.fireDate }.prefix(maxScheduled))
     }
 
-    /// One request per (connection, type) — re-adding replaces rather than
+    /// One request per (connection, type); follow-ups add their day
+    /// (`followUpIdentifier`) — re-adding replaces rather than
     /// piling up, and the ledger can recognize what it scheduled before.
     static func identifier(for connection: Connection, type: Reminder.ReminderType) -> String {
         identifierPrefix + connection.reminderKey + "." + type.rawValue
+    }
+
+    /// Follow-ups get one request per day they're due: a connection can have
+    /// several waiting at once.
+    static func followUpIdentifier(
+        for connection: Connection, on date: Date, calendar: Calendar = .current
+    ) -> String {
+        let day = calendar.dateComponents([.year, .month, .day], from: date)
+        return identifier(for: connection, type: .milestone)
+            + ".\(day.year ?? 0)-\(day.month ?? 0)-\(day.day ?? 0)"
     }
 
     /// A deterministic minute inside the 09:30–18:59 nudge window on
@@ -422,7 +442,9 @@ final class NotificationScheduler {
     /// first; dismissing it runs the real request (`requestPermission`).
     /// This refresh returns unscheduled either way.
     private func ensureAuthorization(askingIsWorthIt: Bool) async -> Bool {
-        switch await center.authorizationStatus() {
+        let status = await center.authorizationStatus()
+        if isBlockedBySystem != (status == .denied) { isBlockedBySystem = status == .denied }
+        switch status {
         case .authorized, .provisional, .ephemeral:
             return true
         case .notDetermined:

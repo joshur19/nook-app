@@ -5,7 +5,8 @@ import SwiftData
 final class Connection {
     var name: String
     /// Month and day, stored against `BirthdayDate.referenceYear`; the real
-    /// year, when the user knows it, lives in `birthYear`.
+    /// year, when the user knows it, lives in `birthYear`. Read it through
+    /// `BirthdayDate.monthDay(of:)`, never with the device's calendar.
     var birthday: Date?
     /// Optional Gregorian birth year. Separate from `birthday` so the rhythm
     /// engine (which only reads month and day) stays untouched.
@@ -161,10 +162,17 @@ extension Connection {
         [latestMoment?.date, lastContactAt, createdAt].compactMap { $0 }.max() ?? createdAt
     }
 
-    /// The moment carrying the earliest follow-up date at or after `date`.
-    func nextPlannedFollowUp(after date: Date = .now) -> Moment? {
+    /// Every moment with a follow-up date at or after `date`, soonest first.
+    func plannedFollowUps(after date: Date = .now) -> [Moment] {
         moments
             .filter { ($0.followUpDate ?? .distantPast) >= date }
-            .min { ($0.followUpDate ?? .distantFuture) < ($1.followUpDate ?? .distantFuture) }
+            .sorted {
+                ($0.followUpDate ?? .distantFuture, $0.date) < ($1.followUpDate ?? .distantFuture, $1.date)
+            }
+    }
+
+    /// The moment carrying the earliest follow-up date at or after `date`.
+    func nextPlannedFollowUp(after date: Date = .now) -> Moment? {
+        plannedFollowUps(after: date).first
     }
 }

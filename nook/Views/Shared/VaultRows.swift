@@ -13,7 +13,7 @@ struct VaultRow<Content: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Text(label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.nookMuted)
 
             Spacer(minLength: 16)
 
@@ -82,7 +82,8 @@ struct BirthdayRow: View {
         for birthday: Date, year: Int?, now: Date = .now, calendar: Calendar = .current
     ) -> String {
         guard let year, let birthDate = BirthdayDate.fullDate(birthday: birthday, year: year, calendar: calendar) else {
-            return birthday.formatted(.dateTime.month(.abbreviated).day())
+            let day = BirthdayDate.fullDate(birthday: birthday, year: BirthdayDate.referenceYear, calendar: calendar)
+            return (day ?? birthday).formatted(.dateTime.month(.abbreviated).day())
         }
         let date = birthDate.formatted(.dateTime.month(.abbreviated).day().year())
         guard let age = BirthdayDate.age(birthday: birthday, year: year, at: now, calendar: calendar) else {
@@ -184,7 +185,7 @@ struct CustomFieldRows: View {
                     set: { fields[index].label = $0.isEmpty ? nil : $0 }
                 )
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.nookMuted)
             .focused($focus, equals: Slot(index: index, isLabel: true))
             .submitLabel(.next)
             .onSubmit {
@@ -223,12 +224,13 @@ struct CustomFieldRows: View {
 }
 
 extension View {
-    /// The Vault's card: padded, on a thin material, Nook's corner radius.
+    /// The Vault's card: padded, white like the timeline's cards, Nook's
+    /// corner radius.
     func vaultCard() -> some View {
         padding(20)
             .background(
                 RoundedRectangle(cornerRadius: NookTheme.cardCornerRadius)
-                    .fill(.thinMaterial)
+                    .fill(Color.white.opacity(0.9))
             )
     }
 }

@@ -541,7 +541,7 @@ struct RhythmEngineTests {
     }
 
     /// The point of the action: answering a delivered heartbeat restores the
-    /// full cadence instead of the shorter re-nudge.
+    /// cadence from the contact, not from the nudge.
     @Test func weveTalkedAfterADeliveredNudgeRestoresTheRegularRhythm() throws {
         let connection = Connection(
             name: "Alex", circle: .frequent,
@@ -553,12 +553,15 @@ struct RhythmEngineTests {
 
     // MARK: Re-nudges (delivered but unanswered heartbeats)
 
-    @Test func renudgeIntervalIsHalfTheCadenceCappedAtThirtyDays() {
-        #expect(RhythmEngine.renudgeDays(forCadence: 30) == 15)
-        #expect(RhythmEngine.renudgeDays(forCadence: 90) == 30)
-        #expect(RhythmEngine.renudgeDays(forCadence: 365) == 30)
-        #expect(RhythmEngine.renudgeDays(forCadence: 7) == 3)
-        #expect(RhythmEngine.renudgeDays(forCadence: 1) == 1)
+    /// Regression: an ignored nudge used to come back after at most 30 days,
+    /// so one swipe turned a yearly friend into a monthly nudge.
+    @Test func ignoredNudgeWaitsAFullCadence() throws {
+        let nudged = now.addingTimeInterval(-days(1))
+        for (circle, cadence) in [(nook.Circle.frequent, 30), (.distant, 90), (.acquaintance, 365)] {
+            let connection = Connection(name: "Alex", circle: circle, createdAt: now.addingTimeInterval(-days(500)))
+            let next = makeEngine(history: NudgeHistory(lastNudgeAt: nudged)).nextHeartbeat(for: connection, from: now)
+            #expect(next == Calendar.current.date(byAdding: .day, value: cadence, to: nudged))
+        }
     }
 
     /// Regression for the daily deluge: an overdue heartbeat that already
@@ -570,18 +573,22 @@ struct RhythmEngineTests {
         let next = try #require(
             makeEngine(history: NudgeHistory(lastNudgeAt: nudged)).nextHeartbeat(for: connection, from: now)
         )
-        #expect(next == Calendar.current.date(byAdding: .day, value: 15, to: nudged))
+        #expect(next == Calendar.current.date(byAdding: .day, value: 30, to: nudged))
     }
 
     @Test func renudgeNeverPrecedesTheRegularTarget() throws {
-        // A birthday banner shortly after the last interaction counts as a
-        // nudge, but the regular 90-day cadence is still far off: it wins.
-        let created = now.addingTimeInterval(-days(10))
-        let connection = Connection(name: "Alex", circle: .distant, createdAt: created)
-        let regular = try #require(makeEngine().nextHeartbeat(for: connection, from: now))
+        // A birthday banner right after the last interaction counts as a
+        // nudge; the regular target, up to 3 fuzzy days later, still wins.
+        for i in 0..<20 {
+            let created = now.addingTimeInterval(-days(10) + Double(i) * 3_600)
+            let connection = Connection(name: "Alex", circle: .distant, createdAt: created)
+            let regular = try #require(makeEngine().nextHeartbeat(for: connection, from: now))
 
-        let engine = makeEngine(history: NudgeHistory(lastNudgeAt: now.addingTimeInterval(-days(9))))
-        #expect(engine.nextHeartbeat(for: connection, from: now) == regular)
+            let nudged = created.addingTimeInterval(60)
+            let renudge = try #require(Calendar.current.date(byAdding: .day, value: 90, to: nudged))
+            let engine = makeEngine(history: NudgeHistory(lastNudgeAt: nudged))
+            #expect(engine.nextHeartbeat(for: connection, from: now) == max(regular, renudge))
+        }
     }
 
     @Test func interactionAfterNudgeRestoresTheRegularRhythm() throws {
@@ -616,6 +623,25 @@ struct RhythmEngineTests {
         let reminder = try #require(makeEngine().nextReminder(for: connection, from: now))
         #expect(reminder.type == .milestone)
         #expect(reminder.date == followUp)
+    }
+
+    /// Regression: only the next follow-up was scheduled, so a later one never
+    /// fired unless the app was opened in between.
+    @Test func everyPlannedFollowUpIsRemindedAndSameDayOnesShare() throws {
+        let context = try TestStore.freshContext()
+        let maya = Connection(name: "Maya", circle: .inner, createdAt: now.addingTimeInterval(-days(10)))
+        context.insert(maya)
+        for (offset, topic) in [(4.0, "Ask about the move"), (1.0, "Ask about the interview"), (4.01, "Return the book")] {
+            context.insert(Moment(
+                date: now, content: "Lunch", followUpTopic: topic,
+                followUpDate: now.addingTimeInterval(days(offset)), connection: maya
+            ))
+        }
+        try context.save()
+
+        let reminders = makeEngine().reminders(for: maya, from: now)
+        #expect(reminders.map(\.type) == [.milestone, .milestone])
+        #expect(reminders.map(\.message) == ["Ask about the interview", "Ask about the move\nReturn the book"])
     }
 
     // MARK: Heartbeat phrasing
@@ -722,7 +748,8 @@ struct RhythmEngineTests {
         let connection = Connection(name: "Maya", circle: .frequent, createdAt: now)
         let engine = makeEngine()
         let heartbeatDate = try #require(engine.nextHeartbeat(for: connection, from: now))
-        connection.birthday = heartbeatDate
+        let day = Calendar.current.dateComponents([.month, .day], from: heartbeatDate)
+        connection.birthday = BirthdayDate.storageDate(month: day.month!, day: day.day!)
 
         let reminders = engine.reminders(for: connection, from: now)
         #expect(reminders.count == 1)
@@ -1117,6 +1144,42 @@ struct NotificationSchedulerTests {
         #expect(calendar.isDate(plan[1].fireDate, inSameDayAs: day(1, from: now)))
     }
 
+    @Test func everyFollowUpGetsItsOwnRequest() throws {
+        let context = try TestStore.freshContext()
+        let now = morning
+        let maya = Connection(name: "Maya", circle: .inner, createdAt: now.addingTimeInterval(-days(5)))
+        context.insert(maya)
+        for offset in [1, 4] {
+            context.insert(Moment(
+                date: now, content: "Lunch", followUpTopic: "day \(offset)",
+                followUpDate: day(offset, from: now).addingTimeInterval(3_600), connection: maya
+            ))
+        }
+        try context.save()
+
+        let plan = NotificationScheduler.plan(for: [maya], history: [:], now: now)
+        #expect(plan.map(\.reminder.message) == ["day 1", "day 4"])
+        #expect(Set(plan.map(\.identifier)).count == 2)
+        #expect(calendar.isDate(plan[0].fireDate, inSameDayAs: day(1, from: now)))
+        #expect(calendar.isDate(plan[1].fireDate, inSameDayAs: day(4, from: now)))
+    }
+
+    /// Settings tells the user when iOS drops everything Nook schedules.
+    @Test func blockedNotificationsAreReportedAndClearOnceAllowed() async {
+        let center = FakeNotificationCenter()
+        let defaults = makeIsolatedDefaults()
+        let scheduler = NotificationScheduler(center: center, defaults: defaults)
+        let settings = CircleSettings(defaults: defaults)
+
+        center.status = .denied
+        await scheduler.refresh(settings: settings, now: morning) { [] }
+        #expect(scheduler.isBlockedBySystem)
+
+        center.status = .authorized
+        await scheduler.refresh(settings: settings, now: morning) { [] }
+        #expect(!scheduler.isBlockedBySystem)
+    }
+
     @Test func nudgeDeliveredEarlierTodayUsesTodayUp() throws {
         let now = morning
         let history = ["someone-else": NudgeHistory(lastNudgeAt: now.addingTimeInterval(-60))]
@@ -1184,10 +1247,10 @@ struct NotificationSchedulerTests {
         let days = center.pending.values.compactMap(FakeNotificationCenter.fireDate).map { calendar.startOfDay(for: $0) }
         #expect(Set(days).count == days.count)
 
-        // Often → re-nudge after 15 days, in different words.
+        // Often → back after a full 30 days, in different words.
         let comeback = try #require(center.pending[delivered.identifier])
         let comebackDate = try #require(FakeNotificationCenter.fireDate(of: comeback))
-        #expect(comebackDate >= day(15, from: day0))
+        #expect(comebackDate >= day(30, from: day0))
         #expect(comeback.content.body != delivered.content.body)
     }
 
@@ -1216,7 +1279,7 @@ struct NotificationSchedulerTests {
 
         await scheduler.refresh(settings: settings, now: now) { friends + [maya] }
         #expect(Set(center.pending.keys) == [
-            NotificationScheduler.identifier(for: friends[0], type: .milestone),
+            NotificationScheduler.followUpIdentifier(for: friends[0], on: day(5, from: now)),
             NotificationScheduler.identifier(for: maya, type: .birthday),
         ])
 
@@ -1402,8 +1465,7 @@ struct NotificationResponderTests {
     }
 
     /// End to end: a heartbeat fires, the user answers "We've talked", and
-    /// the next heartbeat is a full cadence away — not the 15-day re-nudge an
-    /// unanswered one would get.
+    /// the next heartbeat is a full cadence away.
     @Test func weveTalkedRecordsContactAndPushesTheNextHeartbeatOut() async throws {
         let harness = try makeHarness()
         let maya = Connection(name: "Maya", circle: .frequent, createdAt: morning.addingTimeInterval(-days(60)))
@@ -1444,7 +1506,7 @@ struct NotificationResponderTests {
         #expect(harness.context.connection(withReminderKey: maya.reminderKey) === maya)
     }
 
-    @Test func plainTapAndDeletedConnectionsChangeNothing() async throws {
+    @Test func plainTapOpensThatPersonsPage() async throws {
         let harness = try makeHarness()
         let maya = Connection(name: "Maya", circle: .frequent)
         harness.context.insert(maya)
@@ -1453,6 +1515,17 @@ struct NotificationResponderTests {
         await harness.responder.handle(
             actionIdentifier: UNNotificationDefaultActionIdentifier, connectionKey: maya.reminderKey
         )
+
+        #expect(harness.router.pendingRoute == .profile(connectionKey: maya.reminderKey))
+        #expect(maya.lastContactAt == nil)
+    }
+
+    @Test func deletedConnectionsChangeNothing() async throws {
+        let harness = try makeHarness()
+        let maya = Connection(name: "Maya", circle: .frequent)
+        harness.context.insert(maya)
+        try harness.context.save()
+
         await harness.responder.handle(
             actionIdentifier: NotificationScheduler.talkedActionIdentifier, connectionKey: "deleted"
         )
@@ -1524,6 +1597,8 @@ struct RoutingTests {
         #expect(ActiveSheet.resolving(.newConnection, in: context)?.id == ActiveSheet.newConnection.id)
         // Deleted since the banner or link was made: nothing to open.
         #expect(ActiveSheet.resolving(.newMoment(connectionKey: "deleted"), in: context) == nil)
+        // A tapped notification navigates instead.
+        #expect(ActiveSheet.resolving(.profile(connectionKey: maya.reminderKey), in: context) == nil)
     }
 }
 
@@ -1671,9 +1746,7 @@ struct CSVBackupTests {
         #expect(maya.nudgesMuted)
         let lastContact = try #require(maya.lastContactAt)
         #expect(abs(lastContact.timeIntervalSinceReferenceDate - 725_000_000.5) < 0.01)
-        let birthdayComponents = calendar.dateComponents(
-            [.month, .day], from: try #require(maya.birthday)
-        )
+        let birthdayComponents = BirthdayDate.monthDay(of: try #require(maya.birthday))
         #expect(birthdayComponents.month == 3 && birthdayComponents.day == 14)
 
         #expect(maya.moments.count == 2)
@@ -1711,6 +1784,55 @@ struct CSVBackupTests {
         try CSVBackup.importCSV(csv, into: context)
         let second = try CSVBackup.importCSV(csv, into: context)
         #expect(second == CSVBackup.ImportSummary())
+    }
+
+    /// Regression: files re-saved with Windows line endings parsed as one
+    /// giant header row, imported nothing, and reported "nothing new".
+    @Test func windowsLineEndingsImport() throws {
+        var context = try TestStore.freshContext()
+        let csv = try seedAndExport(into: context).replacingOccurrences(of: "\n", with: "\r\n")
+
+        context = try TestStore.freshContext()
+        let summary = try CSVBackup.importCSV(csv, into: context)
+        #expect(summary == CSVBackup.ImportSummary(connectionsAdded: 2, momentsAdded: 2, rowsSkipped: 0))
+        #expect(CSVBackup.parse("a,b\r\n1,\"x\r\ny\"\r2,\n") == [["a", "b"], ["1", "x\r\ny"], ["2", ""]])
+    }
+
+    /// Fixing a typo or a name after a backup used to make importing it add
+    /// the old version as a copy.
+    @Test func editsSinceTheBackupAreNotDuplicated() throws {
+        let context = try TestStore.freshContext()
+        let csv = try seedAndExport(into: context)
+        let maya = try #require(try context.fetch(FetchDescriptor<Connection>()).first { $0.circle == .inner })
+        maya.name = "Maya Lindqvist"
+        let trip = try #require(maya.moments.first { $0.content == "Planned a trip" })
+        trip.content = "Planned the Lisbon trip"
+        try context.save()
+
+        #expect(try CSVBackup.importCSV(csv, into: context) == CSVBackup.ImportSummary())
+        #expect(maya.name == "Maya Lindqvist")
+        #expect(trip.content == "Planned the Lisbon trip")
+        #expect(try context.fetch(FetchDescriptor<Moment>()).count == 2)
+    }
+
+    /// Matching by timestamp must not merge what's really separate: people
+    /// created at the same instant, or several moments noted for one time.
+    @Test func sharedTimestampsStaySeparate() throws {
+        let context = try TestStore.freshContext()
+        let csv = "name,circle,created_at,moment_date,moment_content\n"
+            + "Maya,often,2026-01-01T10:00:00Z,2026-01-05T00:00:00Z,Coffee\n"
+            + "Maya,often,2026-01-01T10:00:00Z,2026-01-05T00:00:00Z,Cinema\n"
+            + "Alex,often,2026-01-01T10:00:00Z,,\n"
+
+        let first = try CSVBackup.importCSV(csv, into: context)
+        #expect(first == CSVBackup.ImportSummary(connectionsAdded: 2, momentsAdded: 2, rowsSkipped: 0))
+        #expect(try CSVBackup.importCSV(csv, into: context) == CSVBackup.ImportSummary())
+
+        // One of two same-time moments reworded: the other still matches itself.
+        let cinema = try #require(try context.fetch(FetchDescriptor<Moment>()).first { $0.content == "Cinema" })
+        cinema.content = "Cinema, then ramen"
+        #expect(try CSVBackup.importCSV(csv, into: context) == CSVBackup.ImportSummary())
+        #expect(try context.fetch(FetchDescriptor<Moment>()).count == 2)
     }
 
     @Test func malformedRowsAreSkippedNotFatal() throws {
@@ -1886,7 +2008,7 @@ struct CSVBackupTests {
         #expect(byName["Alex"]?.birthYear == nil)
         let sam = try #require(byName["Sam"])
         #expect(sam.birthYear == nil)
-        let samDay = calendar.dateComponents([.month, .day], from: try #require(sam.birthday))
+        let samDay = BirthdayDate.monthDay(of: try #require(sam.birthday))
         #expect(samDay.month == 2 && samDay.day == 29)
         #expect(byName["Ana"]?.birthday == nil)
     }
@@ -2007,6 +2129,32 @@ struct BirthdayTests {
         let leapDay = try #require(BirthdayDate.fullDate(month: 2, day: 29, year: 1996))
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: leapDay)
         #expect(parts.year == 1996 && parts.month == 2 && parts.day == 29)
+    }
+
+    /// Regression: birthdays were midnight wherever they were entered and read
+    /// in the phone's zone, so traveling west moved them a day early. Dates
+    /// already stored that way must read right too.
+    @Test func birthdaysSurviveTravel() throws {
+        func calendar(in zone: String) throws -> Calendar {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try #require(TimeZone(identifier: zone))
+            return calendar
+        }
+        let berlin = try calendar(in: "Europe/Berlin")
+        let storedByOldBuilds = try #require(berlin.date(from: DateComponents(year: 2000, month: 3, day: 12)))
+        let stored = try #require(BirthdayDate.storageDate(month: 3, day: 12))
+
+        for birthday in [stored, storedByOldBuilds] {
+            let maya = Connection(name: "Maya", birthday: birthday, circle: .inner)
+            #expect(CSVBackup.export([maya]).contains(",03-12,"))
+            for zone in ["Europe/Berlin", "Europe/London", "America/Los_Angeles", "Asia/Tokyo", "Pacific/Auckland"] {
+                let local = try calendar(in: zone)
+                let january = try #require(local.date(from: DateComponents(year: 2027, month: 1, day: 10, hour: 9)))
+                let next = try #require(RhythmEngine(calendar: local).nextBirthday(for: maya, from: january))
+                let day = local.dateComponents([.month, .day], from: next)
+                #expect(day.month == 3 && day.day == 12, "\(zone)")
+            }
+        }
     }
 
     @Test func ageCountsCompletedYears() throws {
@@ -2218,5 +2366,37 @@ struct LineBreaksTests {
         let pasted = try #require(LineBreaks.removed(from: "Mia\nTom\n\nLeo", before: ""))
         #expect(pasted.text == "Mia Tom Leo")
         #expect(!pasted.wasReturnKey)
+    }
+}
+
+// MARK: - Moment dates
+
+struct MomentDateTests {
+    private let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        return calendar
+    }()
+
+    private func text(_ year: Int, _ month: Int, _ day: Int, _ locale: String) throws -> String {
+        let date = try #require(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 23)))
+        return MomentDate.full(date, locale: Locale(identifier: locale), calendar: calendar)
+    }
+
+    @Test func englishSpellsTheDayAsAnOrdinal() throws {
+        #expect(try text(2026, 8, 9, "en_US") == "Sunday, August 9th 2026")
+        #expect(try text(2026, 8, 1, "en_US") == "Saturday, August 1st 2026")
+        #expect(try text(2026, 8, 11, "en_US") == "Tuesday, August 11th 2026")
+        #expect(try text(2026, 8, 22, "en_US") == "Saturday, August 22nd 2026")
+        #expect(try text(2026, 8, 23, "en_US") == "Sunday, August 23rd 2026")
+    }
+
+    @Test func dayFirstRegionsKeepTheirOrder() throws {
+        #expect(try text(2026, 8, 9, "en_GB") == "Sunday, 9th August 2026")
+        #expect(try text(2026, 8, 9, "en_DE") == "Sunday, 9th August 2026")
+    }
+
+    @Test func otherLanguagesUseTheSystemsFullDate() throws {
+        #expect(try text(2026, 8, 9, "de_DE") == "Sonntag, 9. August 2026")
     }
 }

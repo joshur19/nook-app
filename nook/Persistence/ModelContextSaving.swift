@@ -6,16 +6,20 @@ extension ModelContext {
     private static let logger = Logger(subsystem: "com.joshuarueck.nook", category: "persistence")
 
     /// Saves the context, logging failures instead of silently discarding them.
-    /// Save errors are non-fatal for the UI, but must not disappear without a trace.
-    func saveLoggingErrors() {
+    /// Returns whether it worked: sheets holding something the user just wrote
+    /// stay open and say so when it didn't.
+    @discardableResult
+    func saveLoggingErrors() -> Bool {
         do {
             try save()
             // Every explicit save funnels through here, making it the one
             // reliable "reminder inputs may have moved" signal for the
             // notification scheduler.
             NotificationCenter.default.post(name: .nookReminderInputsDidChange, object: nil)
+            return true
         } catch {
             Self.logger.error("SwiftData save failed: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 

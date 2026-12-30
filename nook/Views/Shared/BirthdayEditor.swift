@@ -145,10 +145,11 @@ struct BirthdayEditorSheet: View {
         _birthday = birthday
         _birthYear = birthYear
         let existing = birthday.wrappedValue
-        let components = Calendar.current.dateComponents([.month, .day], from: existing ?? .now)
+        let today = BirthdayDate.gregorian(like: .current).dateComponents([.month, .day], from: .now)
+        let (month, day) = existing.map(BirthdayDate.monthDay) ?? (today.month ?? 1, today.day ?? 1)
         let parts = BirthdayParts(
-            month: components.month ?? 1,
-            day: components.day ?? 1,
+            month: month,
+            day: day,
             year: existing != nil ? birthYear.wrappedValue : nil
         )
         _parts = State(initialValue: parts)
@@ -233,7 +234,7 @@ struct BirthdayEditorSheet: View {
                     VStack(spacing: 6) {
                         Text(title(for: field))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.nookMuted)
                         TextField(placeholder(for: field), text: $typed[field])
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.center)
@@ -249,7 +250,7 @@ struct BirthdayEditorSheet: View {
 
             Text(isTypedDateWrong ? "That date doesn't look right." : "The year is optional.")
                 .font(.footnote)
-                .foregroundStyle(isTypedDateWrong ? Color.nookTerracotta : .secondary)
+                .foregroundStyle(isTypedDateWrong ? Color.nookTerracotta : Color.nookMuted)
         }
         .padding(.top, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

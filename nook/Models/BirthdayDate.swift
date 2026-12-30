@@ -3,6 +3,11 @@ import Foundation
 /// Date math for birthdays: month and day are stored year-less (against
 /// `referenceYear`), and the optional birth year is a plain Gregorian number
 /// kept beside them (`Connection.birthYear`). Nonisolated: the model calls it.
+///
+/// A birthday is a calendar day, not an instant, so it's stored as midnight
+/// **UTC** and only ever read back through `monthDay(of:)`. It used to be
+/// midnight wherever it was entered and read in the phone's current zone,
+/// which moved every birthday a day early after traveling west.
 nonisolated enum BirthdayDate {
     /// Storage year for month/day-only dates. A leap year, so February 29
     /// is representable; consumers (the rhythm engine, display formatting)
@@ -12,9 +17,24 @@ nonisolated enum BirthdayDate {
     /// The earliest birth year the pickers offer and imports accept.
     static let earliestYear = 1900
 
+    private static let utcGregorian: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
     /// The year-less storage date for `month`/`day`.
-    static func storageDate(month: Int, day: Int, calendar: Calendar = .current) -> Date? {
-        calendar.date(from: DateComponents(year: referenceYear, month: month, day: day))
+    static func storageDate(month: Int, day: Int) -> Date? {
+        utcGregorian.date(from: DateComponents(year: referenceYear, month: month, day: day))
+    }
+
+    /// The month and day a stored birthday means, the same in every time zone.
+    /// Reads the nearest UTC midnight, so birthdays stored the old way (local
+    /// midnight, up to 12 hours off UTC) resolve to the day that was entered
+    /// without a migration.
+    static func monthDay(of birthday: Date) -> (month: Int, day: Int) {
+        let parts = utcGregorian.dateComponents([.month, .day], from: birthday.addingTimeInterval(12 * 60 * 60))
+        return (parts.month ?? 1, parts.day ?? 1)
     }
 
     /// The full birth date, or `nil` when that day doesn't exist in `year`
@@ -26,11 +46,9 @@ nonisolated enum BirthdayDate {
         return gregorian.date(from: components)
     }
 
-    /// The full birth date for a stored birthday plus its year. Month and
-    /// day are read with `calendar`, like everywhere else birthdays are read.
+    /// The full birth date for a stored birthday plus its year.
     static func fullDate(birthday: Date, year: Int, calendar: Calendar = .current) -> Date? {
-        let monthDay = calendar.dateComponents([.month, .day], from: birthday)
-        guard let month = monthDay.month, let day = monthDay.day else { return nil }
+        let (month, day) = monthDay(of: birthday)
         return fullDate(month: month, day: day, year: year, calendar: calendar)
     }
 
@@ -47,10 +65,10 @@ nonisolated enum BirthdayDate {
     /// How many days `month` has: in `year` when known, else in the leap
     /// reference year (so Feb 29 stays pickable until a common year is chosen).
     static func daysInMonth(_ month: Int, year: Int?, calendar: Calendar = .current) -> Int {
-        let resolved = year.map { (gregorian(like: calendar), $0) } ?? (calendar, referenceYear)
+        let gregorian = gregorian(like: calendar)
         guard
-            let monthStart = resolved.0.date(from: DateComponents(year: resolved.1, month: month, day: 1)),
-            let range = resolved.0.range(of: .day, in: .month, for: monthStart)
+            let monthStart = gregorian.date(from: DateComponents(year: year ?? referenceYear, month: month, day: 1)),
+            let range = gregorian.range(of: .day, in: .month, for: monthStart)
         else { return 31 }
         return range.count
     }
@@ -60,7 +78,7 @@ nonisolated enum BirthdayDate {
         earliestYear...gregorian(like: calendar).component(.year, from: now)
     }
 
-    /// Birth years are Gregorian whatever the device calendar, so a stored
+    /// Birthdays are Gregorian whatever the device calendar, so a stored
     /// number always means the same year (a Japanese-calendar device would
     /// otherwise read 1990 as an era year).
     static func gregorian(like calendar: Calendar) -> Calendar {

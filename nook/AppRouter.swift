@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// Navigation requested from outside the UI — a heartbeat's "Log a moment",
-/// a `nook://` URL (the widgets, Shortcuts, Safari) or a Home Screen quick
+/// Navigation requested from outside the UI — a tapped notification, a
+/// heartbeat's "Log a moment", a `nook://` URL (the widgets, Shortcuts, Safari) or a Home Screen quick
 /// action. A request is stored rather than fired because it can arrive before
 /// any scene exists (a cold launch); `ContentView` consumes it once it's on
 /// screen.
@@ -13,9 +13,15 @@ final class AppRouter {
         /// `Connection.reminderKey`, or with the connection picker when `nil`.
         case newMoment(connectionKey: String?)
         case newConnection
+        /// The page of the connection a tapped notification is about.
+        case profile(connectionKey: String)
     }
 
     var pendingRoute: Route?
+    /// Whether an open sheet holds something typed but not saved (see
+    /// `guardsUnsavedEntry`). A route waits until it's saved or discarded
+    /// instead of replacing the sheet, and the text with it.
+    var hasUnsavedEntry = false
 }
 
 extension AppRouter.Route {

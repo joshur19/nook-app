@@ -11,6 +11,8 @@ struct MonthDayPicker: View {
     @Binding var day: Int
     @Binding var year: Int?
 
+    private let monthNames = BirthdayDate.gregorian(like: .current).monthSymbols
+
     private var daysInMonth: Int {
         BirthdayDate.daysInMonth(month, year: year)
     }
@@ -19,7 +21,7 @@ struct MonthDayPicker: View {
         HStack(spacing: 0) {
             Picker("Month", selection: $month) {
                 ForEach(1...12, id: \.self) { month in
-                    Text(Calendar.current.monthSymbols[month - 1]).tag(month)
+                    Text(monthNames[month - 1]).tag(month)
                 }
             }
             .pickerStyle(.wheel)

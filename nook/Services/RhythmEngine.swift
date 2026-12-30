@@ -37,8 +37,9 @@ struct NudgeHistory: Codable, Equatable {
 ///   inner circle's default and how the app-wide mute is passed in) with a
 ///   fuzzy ±3-day offset so reminders don't feel mechanical. A connection
 ///   with `nudgesMuted` gets none either.
-/// - **Milestones:** one-time follow-ups a moment carries (`followUpDate`).
-///   A heartbeat due on or after the follow-up's day is redundant and dropped.
+/// - **Milestones:** one-time follow-ups a moment carries (`followUpDate`),
+///   all of them, those due on the same day sharing one reminder. A heartbeat
+///   due on or after the first one's day is redundant and dropped.
 /// - **Birthdays:** the next occurrence of `connection.birthday`, independent
 ///   of the heartbeat/milestone pick — except a heartbeat landing on the
 ///   birthday itself is dropped as redundant. Only month and day matter
@@ -53,8 +54,9 @@ struct NudgeHistory: Codable, Equatable {
 /// the anchor.
 ///
 /// A nudge that was delivered but not followed by an interaction (as far as
-/// Nook knows — people talk without logging it) doesn't repeat the next day:
-/// the next heartbeat waits `renudgeDays` from that delivery.
+/// Nook knows — people talk without logging it) starts the interval over: the
+/// next heartbeat waits a full cadence from that delivery. Coming back sooner
+/// turned one swipe on a yearly friend into a monthly nudge.
 struct RhythmEngine {
     /// Fuzzy adjustment applied to each circle's cadence.
     static let fuzzRange: ClosedRange<Int> = -3...3
@@ -80,13 +82,6 @@ struct RhythmEngine {
         self.nudgeHistory = nudgeHistory
     }
 
-    /// Days to wait after an unanswered nudge: half the cadence, at most 30
-    /// (so "Rarely" doesn't go quiet for a year), at least 1 (never the same
-    /// day twice).
-    static func renudgeDays(forCadence cadenceDays: Int) -> Int {
-        min(30, max(1, cadenceDays / 2))
-    }
-
     // MARK: - Core API
 
     /// The recurring nudge target: last interaction plus the circle's fuzzy
@@ -95,7 +90,7 @@ struct RhythmEngine {
     /// "never".
     ///
     /// If a nudge was delivered after the last interaction, the target moves
-    /// to `renudgeDays` after that delivery — never earlier than the regular
+    /// to a full cadence after that delivery — never earlier than the regular
     /// target. Without this, an overdue heartbeat stayed overdue after firing
     /// and was re-sent every day until a moment was logged.
     func nextHeartbeat(for connection: Connection, from now: Date) -> Date? {
@@ -110,9 +105,7 @@ struct RhythmEngine {
 
         guard let lastNudge = nudgeHistory(connection)?.lastNudgeAt,
               lastNudge > anchor,
-              let renudge = calendar.date(
-                  byAdding: .day, value: Self.renudgeDays(forCadence: baseDays), to: lastNudge
-              )
+              let renudge = calendar.date(byAdding: .day, value: baseDays, to: lastNudge)
         else { return regular }
         return max(regular, renudge)
     }
@@ -130,17 +123,23 @@ struct RhythmEngine {
     /// non-leap years via the `.nextTime` matching policy.
     func nextBirthday(for connection: Connection, from now: Date) -> Date? {
         guard let birthday = connection.birthday else { return nil }
-        let components = calendar.dateComponents([.month, .day], from: birthday)
+        let (month, day) = BirthdayDate.monthDay(of: birthday)
         // `nextDate` searches strictly after its argument; back up past
         // midnight so a birthday today still counts as upcoming.
         let searchStart = calendar.startOfDay(for: now).addingTimeInterval(-1)
-        return calendar.nextDate(after: searchStart, matching: components, matchingPolicy: .nextTime)
+        return BirthdayDate.gregorian(like: calendar).nextDate(
+            after: searchStart, matching: DateComponents(month: month, day: day), matchingPolicy: .nextTime
+        )
     }
 
-    /// Everything to schedule for a connection: its follow-up, its birthday,
+    /// Everything to schedule for a connection: its follow-ups, its birthday,
     /// and its heartbeat unless one of those makes it redundant.
     ///
-    /// A follow-up covers the period up to it: a heartbeat due on or after the
+    /// Every planned follow-up is included, not just the next: the queue is
+    /// only rewritten when Nook runs, so a later one left out would never
+    /// fire unless the app happened to be opened in between.
+    ///
+    /// The first follow-up covers the period up to it: a heartbeat due on or after the
     /// follow-up's day is dropped (an overdue heartbeat counts as due today),
     /// while one due earlier is kept alongside it. The follow-up itself is
     /// always kept — when only the single pick was scheduled, an overdue
@@ -160,10 +159,10 @@ struct RhythmEngine {
                 message: ""
             )
         }
-        let followUp = milestoneReminder(for: connection, from: now)
+        let followUps = milestoneReminders(for: connection, from: now)
         var heartbeat = heartbeatReminder(for: connection, from: now)
 
-        if let pending = heartbeat, let followUp,
+        if let pending = heartbeat, let followUp = followUps.first,
            !heartbeatPrecedes(pending, followUp, from: now) {
             heartbeat = nil
         }
@@ -171,29 +170,33 @@ struct RhythmEngine {
            calendar.isDate(pending.date, inSameDayAs: birthday.date) {
             heartbeat = nil
         }
-        return [heartbeat, followUp, birthday].compactMap { $0 }
+        return [heartbeat].compactMap { $0 } + followUps + [birthday].compactMap { $0 }
     }
 
     /// The single nudge that comes first: the follow-up wins whenever it falls
     /// on or before the heartbeat's day (or when there is no heartbeat at all).
     func nextReminder(for connection: Connection, from now: Date) -> Reminder? {
         let heartbeat = heartbeatReminder(for: connection, from: now)
-        guard let followUp = milestoneReminder(for: connection, from: now) else { return heartbeat }
+        guard let followUp = milestoneReminders(for: connection, from: now).first else { return heartbeat }
         guard let heartbeat, heartbeatPrecedes(heartbeat, followUp, from: now) else {
             return followUp
         }
         return heartbeat
     }
 
-    private func milestoneReminder(for connection: Connection, from now: Date) -> Reminder? {
-        guard let milestone = nextMilestone(for: connection, from: now),
-              let date = milestone.followUpDate else { return nil }
-        return Reminder(
-            date: date,
-            type: .milestone,
-            title: "Follow up with \(connection.name)",
-            message: milestoneBody(topic: milestone.followUpTopic)
-        )
+    /// One reminder per day that has follow-ups, soonest first; topics due the
+    /// same day share it, a line each.
+    private func milestoneReminders(for connection: Connection, from now: Date) -> [Reminder] {
+        let planned = connection.plannedFollowUps(after: calendar.startOfDay(for: now))
+        let byDay = Dictionary(grouping: planned) { calendar.startOfDay(for: $0.followUpDate ?? now) }
+        return byDay.sorted { $0.key < $1.key }.map { day, moments in
+            Reminder(
+                date: moments.first?.followUpDate ?? day,
+                type: .milestone,
+                title: "Follow up with \(connection.name)",
+                message: milestoneBody(topics: moments.compactMap(\.followUpTopic))
+            )
+        }
     }
 
     private func heartbeatReminder(for connection: Connection, from now: Date) -> Reminder? {
@@ -282,12 +285,10 @@ struct RhythmEngine {
     /// The user's note is shown verbatim rather than embedded in a sentence —
     /// notes are often full questions (possibly not in English), and grafting
     /// them into a template produces garbled phrasing.
-    private func milestoneBody(topic: String?) -> String {
+    private func milestoneBody(topics: [String]) -> String {
         // The follow-up invariant guarantees a topic alongside every date, but
         // rendering stays graceful for legacy records that predate the rule.
-        if let topic, !topic.isEmpty {
-            return topic
-        }
-        return "You planned to check in around now."
+        let named = topics.filter { !$0.isEmpty }
+        return named.isEmpty ? "You planned to check in around now." : named.joined(separator: "\n")
     }
 }

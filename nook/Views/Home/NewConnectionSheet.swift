@@ -17,13 +17,14 @@ struct NewConnectionSheet: View {
     @State private var partnerName: String?
     @State private var howWeMet: String?
     @State private var customFields = CustomField.slots([])
+    @State private var saveFailed = false
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     TextField("Name", text: $name)
-                        .font(.nookHeadline(size: 20))
+                        .font(.nookHeadline(.title3))
                         .foregroundStyle(Color.nookForestGreen)
                         .submitLabel(.done)
                 }
@@ -71,9 +72,7 @@ struct NewConnectionSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
+                    CancelEntryButton(hasChanges: hasChanges) { dismiss() }
                 }
 
                 ToolbarItem(placement: .confirmationAction) {
@@ -84,20 +83,27 @@ struct NewConnectionSheet: View {
                 }
             }
         }
+        .guardsUnsavedEntry(hasChanges)
+        .saveFailedAlert(isPresented: $saveFailed)
+    }
+
+    /// Whether closing the sheet would throw away anything typed.
+    private var hasChanges: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || birthday != nil || partnerName != nil || howWeMet != nil
+            || customFields.contains { !$0.isBlank }
     }
 
     /// The circle's name and color, over what choosing it means.
     private func circleOption(_ circle: Circle) -> some View {
         HStack(spacing: 12) {
-            SwiftUI.Circle()
-                .fill(circleSettings.color(for: circle))
-                .frame(width: 10, height: 10)
+            CircleDot(color: circleSettings.color(for: circle))
             VStack(alignment: .leading, spacing: 2) {
                 Text(circleSettings.label(for: circle))
                     .foregroundStyle(.primary)
                 Text(circleSettings.nudgeSummary(for: circle))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.nookMuted)
             }
         }
         .padding(.vertical, 2)
@@ -129,7 +135,12 @@ struct NewConnectionSheet: View {
         )
 
         modelContext.insert(connection)
-        modelContext.saveLoggingErrors()
+        guard modelContext.saveLoggingErrors() else {
+            // Taken back out, so trying again doesn't add them twice.
+            modelContext.delete(connection)
+            saveFailed = true
+            return
+        }
         dismiss()
     }
 }

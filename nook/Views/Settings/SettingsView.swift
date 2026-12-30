@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @Environment(CircleSettings.self) private var settings
     @Environment(BackupStatus.self) private var backupStatus
+    @Environment(NotificationScheduler.self) private var scheduler
+    @Environment(\.openURL) private var openURL
     @Environment(\.modelContext) private var modelContext
 
     @State private var exportDocument: CSVDocument?
@@ -25,10 +27,23 @@ struct SettingsView: View {
                 Section {
                     Toggle("Check-in nudges", isOn: $settings.checkInNudgesEnabled)
                         .tint(Color.nookForestGreen)
+                    // Without this the switch reads as on while iOS drops
+                    // everything Nook schedules.
+                    if scheduler.isBlockedBySystem {
+                        Button("Allow in iOS Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                                openURL(url)
+                            }
+                        }
+                    }
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Gentle reminders to reach out, at each circle's rhythm below. To quiet one person, use ⋯ on their page.")
+                    if scheduler.isBlockedBySystem {
+                        Text("Notifications are off for Nook, so no reminders can arrive.")
+                    } else {
+                        Text("Gentle reminders to reach out, at each circle's rhythm below. To quiet one person, use ⋯ on their page.")
+                    }
                 }
 
                 // One row per circle — color, name, and nudge cadence side by
@@ -59,7 +74,7 @@ struct SettingsView: View {
                 } footer: {
                     // Nook is local-only: this file is the one copy that
                     // survives a lost phone or a deleted app.
-                    Text("Your whole journal as one CSV file. Keep it somewhere off this iPhone, like iCloud Drive. Importing adds what's missing and never duplicates.")
+                    Text("Your whole journal as one CSV file. Keep it somewhere off this iPhone, like iCloud Drive. Importing only adds what's missing.")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -213,4 +228,5 @@ struct SettingsView: View {
     SettingsView()
         .environment(CircleSettings())
         .environment(BackupStatus())
+        .environment(NotificationScheduler())
 }

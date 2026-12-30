@@ -62,7 +62,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         center.delegate = responder
         center.setNotificationCategories(NotificationScheduler.notificationCategories)
         SceneDelegate.router = router
+        Self.styleNavigationTitles()
         return true
+    }
+
+    /// The large page titles ("Nook", "Settings"): the system's bold sans
+    /// serif in green (serif is for people's names), nudged right so the
+    /// letters line up with the cards below, whose round corners make their
+    /// edge read further in than it is. SwiftUI has no modifier for either.
+    private static func styleNavigationTitles() {
+        let indent = NSMutableParagraphStyle()
+        indent.firstLineHeadIndent = 6
+        indent.headIndent = 6
+        UINavigationBar.appearance().largeTitleTextAttributes = [
+            .foregroundColor: UIColor(Color.nookForestGreen),
+            .paragraphStyle: indent,
+        ]
     }
 
     func application(

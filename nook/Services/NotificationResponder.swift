@@ -80,8 +80,11 @@ final class NotificationResponder: NSObject, UNUserNotificationCenterDelegate {
             Self.logger.info("Recorded contact from a heartbeat action")
         case NotificationScheduler.logMomentActionIdentifier:
             router.pendingRoute = .newMoment(connectionKey: connectionKey)
+        case UNNotificationDefaultActionIdentifier:
+            // Tapping any banner lands on the person it's about.
+            router.pendingRoute = .profile(connectionKey: connectionKey)
         default:
-            break // A plain tap just opens the app.
+            break
         }
     }
 }

@@ -35,6 +35,8 @@ enum ActiveSheet: Identifiable {
             return count > 0 ? .newMoment(nil) : .newConnection
         case .newConnection:
             return .newConnection
+        case .profile:
+            return nil // Navigation, not a sheet (see ContentView.openPendingRoute).
         }
     }
 }
@@ -114,16 +116,11 @@ struct ContentView: View {
                 MomentComposerView(connection: connection)
             }
         }
-        // Requests from outside the UI (a heartbeat's "Log a moment", a quick
-        // action, a nook:// URL), also picked up at first appearance when one
-        // arrived before the scene.
-        .onChange(of: router.pendingRoute, initial: true) { _, route in
-            guard let route else { return }
-            router.pendingRoute = nil
-            if let sheet = ActiveSheet.resolving(route, in: modelContext) {
-                activeSheet = sheet
-            }
-        }
+        // Requests from outside the UI (a tapped notification, a quick action,
+        // a nook:// URL), also picked up at first appearance when one arrived
+        // before the scene, or once an unsaved entry is out of the way.
+        .onChange(of: router.pendingRoute, initial: true) { openPendingRoute() }
+        .onChange(of: router.hasUnsavedEntry) { openPendingRoute() }
         .onOpenURL { url in
             // Anything but one of Nook's own links just opens the app.
             if let route = AppRouter.Route(url: url) {
@@ -163,6 +160,21 @@ struct ContentView: View {
             }
         } message: {
             Text("Nook works by reminding you to reach out — a quiet nudge when it's been a while, follow-ups you planned, birthdays. These notifications are the app's whole purpose. Everything stays on your device; no marketing, ever.\n\niOS will ask for your decision next.")
+        }
+    }
+
+    private func openPendingRoute() {
+        guard let route = router.pendingRoute, !router.hasUnsavedEntry else { return }
+        router.pendingRoute = nil
+        if case .profile(let connectionKey) = route {
+            // Deleted since the banner was made: just opening the app is fine.
+            guard let connection = modelContext.connection(withReminderKey: connectionKey) else { return }
+            activeSheet = nil
+            isAddMenuOpen = false
+            selectedTab = .home
+            if homePath.last !== connection { homePath = [connection] }
+        } else if let sheet = ActiveSheet.resolving(route, in: modelContext) {
+            activeSheet = sheet
         }
     }
 }
