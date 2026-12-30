@@ -16,6 +16,9 @@ struct SettingsView: View {
     /// Friendly cadence choices; `nil` means Off (no heartbeats).
     private static let intervalOptions: [Int?] = [nil, 7, 14, 30, 60, 90, 180, 365]
 
+    private static let privacyURL = URL(string: "https://joshur19.github.io/nook-app/privacy")!
+    private static let supportURL = URL(string: "https://joshur19.github.io/nook-app/support")!
+
     var body: some View {
         @Bindable var settings = settings
         NavigationStack {
@@ -75,6 +78,13 @@ struct SettingsView: View {
                     // Nook is local-only: this file is the one copy that
                     // survives a lost phone or a deleted app.
                     Text("Your whole journal as one CSV file. Keep it somewhere off this iPhone, like iCloud Drive. Importing only adds what's missing.")
+                }
+
+                // App Review requires the privacy policy to be reachable from
+                // inside the app. The pages live in docs/ (GitHub Pages).
+                Section {
+                    Link("Privacy Policy", destination: Self.privacyURL)
+                    Link("Support", destination: Self.supportURL)
                 }
             }
             .scrollContentBackground(.hidden)
